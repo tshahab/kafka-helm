@@ -1,0 +1,144 @@
+{{- if .Values.volumePermissions.enabled }}
+{{- $root := . -}}
+{{- $runHooks := or .Release.IsInstall .Values.volumePermissions.runOnUpgrade -}}
+{{- if $runHooks }}
+{{- if .Values.volumePermissions.serviceAccount.create }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "kafka-kraft.volumePermissionsServiceAccountName" . }}
+  labels:
+    {{- include "kafka-kraft.labels" . | nindent 4 }}
+    app.kubernetes.io/component: volume-permissions
+  annotations:
+    helm.sh/hook: {{ ternary "pre-install,pre-upgrade" "pre-install" .Values.volumePermissions.runOnUpgrade }}
+    helm.sh/hook-weight: "-40"
+    helm.sh/resource-policy: keep
+    {{- with .Values.volumePermissions.serviceAccount.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+automountServiceAccountToken: false
+{{- end }}
+{{- if .Values.volumePermissions.openshift.createSccBindings }}
+{{- range .Values.volumePermissions.openshift.sccNames }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kafka-kraft.boundedName" (printf "%s-volume-permissions-%s" (include "kafka-kraft.fullname" $root) (. | lower | replace ":" "-")) }}
+  labels:
+    {{- include "kafka-kraft.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: volume-permissions
+  annotations:
+    helm.sh/hook: {{ ternary "pre-install,pre-upgrade" "pre-install" $root.Values.volumePermissions.runOnUpgrade }}
+    helm.sh/hook-weight: "-40"
+    helm.sh/resource-policy: keep
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:{{ . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kafka-kraft.volumePermissionsServiceAccountName" $root }}
+    namespace: {{ $root.Release.Namespace }}
+{{- end }}
+{{- end }}
+
+{{- range $role := list "controller" "broker" }}
+{{- $roleValues := index $root.Values $role }}
+{{- if $roleValues.persistence.enabled }}
+{{- range $ordinal := until (int $roleValues.replicas) }}
+{{- $claimName := printf "data-%s-%s-%d" (include "kafka-kraft.fullname" $root) $role $ordinal }}
+{{- if and $root.Release.IsInstall (not (lookup "v1" "PersistentVolumeClaim" $root.Release.Namespace $claimName)) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $claimName }}
+  labels:
+    {{- include "kafka-kraft.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $role }}
+  annotations:
+    {{- with $roleValues.persistence.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    helm.sh/hook: pre-install
+    helm.sh/hook-weight: "-30"
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: {{ toYaml $roleValues.persistence.accessModes | nindent 4 }}
+  {{- if $roleValues.persistence.storageClass }}
+  storageClassName: {{ $roleValues.persistence.storageClass | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $roleValues.persistence.size }}
+{{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "kafka-kraft.boundedName" (printf "%s-volume-permissions-%s-%d" (include "kafka-kraft.fullname" $root) $role $ordinal) }}
+  labels:
+    {{- include "kafka-kraft.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: volume-permissions
+  annotations:
+    helm.sh/hook: {{ ternary "pre-install,pre-upgrade" "pre-install" $root.Values.volumePermissions.runOnUpgrade }}
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ $root.Values.volumePermissions.backoffLimit }}
+  activeDeadlineSeconds: {{ $root.Values.volumePermissions.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "kafka-kraft.selectorLabels" $root | nindent 8 }}
+        app.kubernetes.io/component: volume-permissions
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "kafka-kraft.volumePermissionsServiceAccountName" $root }}
+      automountServiceAccountToken: false
+      {{- with $root.Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: volume-permissions
+          image: {{ include "kafka-kraft.image" $root }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          command: [/bin/bash, -ec]
+          args:
+            - |
+              [[ "${DIRECTORY_MODE}" =~ ^0[0-7]{3}$ ]] || { echo "Invalid directory mode" >&2; exit 1; }
+              [[ "${FILE_MODE}" =~ ^0[0-7]{3}$ ]] || { echo "Invalid file mode" >&2; exit 1; }
+              [[ -z "${OWNER_UID}" || "${OWNER_UID}" =~ ^[0-9]+$ ]] || { echo "Invalid uid" >&2; exit 1; }
+              [[ -z "${OWNER_GID}" || "${OWNER_GID}" =~ ^[0-9]+$ ]] || { echo "Invalid gid" >&2; exit 1; }
+              if [[ -n "${OWNER_UID}" || -n "${OWNER_GID}" ]]; then
+                chown -R "${OWNER_UID:-0}:${OWNER_GID:-0}" /data
+              fi
+              find /data -type d -exec chmod "${DIRECTORY_MODE}" {} +
+              find /data -type f -exec chmod "${FILE_MODE}" {} +
+              test -w /data
+          env:
+            - {name: OWNER_UID, value: {{ $root.Values.volumePermissions.uid | quote }}}
+            - {name: OWNER_GID, value: {{ $root.Values.volumePermissions.gid | quote }}}
+            - {name: DIRECTORY_MODE, value: {{ $root.Values.volumePermissions.directoryMode | quote }}}
+            - {name: FILE_MODE, value: {{ $root.Values.volumePermissions.fileMode | quote }}}
+          resources:
+            {{- toYaml $root.Values.volumePermissions.resources | nindent 12 }}
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            privileged: true
+            allowPrivilegeEscalation: true
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $claimName }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

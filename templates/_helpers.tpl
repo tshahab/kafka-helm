@@ -9,6 +9,13 @@
 {{- else -}}{{- $raw | trimSuffix "-" -}}{{- end -}}
 {{- end -}}
 
+{{- define "kafka-kraft.boundedName" -}}
+{{- $raw := . -}}
+{{- if gt (len $raw) 63 -}}
+{{- printf "%s-%s" ($raw | trunc 55 | trimSuffix "-") ($raw | sha256sum | trunc 7) -}}
+{{- else -}}{{- $raw | trimSuffix "-" -}}{{- end -}}
+{{- end -}}
+
 {{- define "kafka-kraft.labels" -}}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 app.kubernetes.io/name: {{ include "kafka-kraft.name" . }}
@@ -38,6 +45,14 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- default (include "kafka-kraft.fullname" .) .Values.serviceAccount.name -}}
 {{- else -}}
 {{- required "serviceAccount.name is required when serviceAccount.create=false" .Values.serviceAccount.name -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "kafka-kraft.volumePermissionsServiceAccountName" -}}
+{{- if .Values.volumePermissions.serviceAccount.create -}}
+{{- default (printf "%s-volume-permissions" (include "kafka-kraft.fullname" .)) .Values.volumePermissions.serviceAccount.name -}}
+{{- else -}}
+{{- required "volumePermissions.serviceAccount.name is required when serviceAccount.create=false" .Values.volumePermissions.serviceAccount.name -}}
 {{- end -}}
 {{- end -}}
 

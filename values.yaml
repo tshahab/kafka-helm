@@ -149,10 +149,42 @@ serviceAccount:
   annotations: {}
   automountServiceAccountToken: false
 
+# Opt-in repair for CSI volumes that do not honor fsGroup. This creates retained
+# PVCs and an OpenShift-authorized pre-install/pre-upgrade permission Job per PVC.
+# The Jobs are removed after success; their ServiceAccount and SCC bindings remain.
+volumePermissions:
+  enabled: false
+  # Dangerous on live data; enable only for a controlled maintenance upgrade.
+  runOnUpgrade: false
+  activeDeadlineSeconds: 900
+  backoffLimit: 1
+  serviceAccount:
+    create: true
+    name: ""
+    annotations: {}
+  openshift:
+    createSccBindings: true
+    sccNames: [anyuid, privileged]
+  # Empty uid/gid values preserve ownership. The default modes support arbitrary
+  # UIDs; use a platform-approved gid with 0770/0660 when the GID is stable.
+  uid: ""
+  gid: ""
+  directoryMode: "0777"
+  fileMode: "0666"
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi
+
 networkPolicy:
-  enabled: true
+  enabled: false
   # false allows client traffic only from pods in the release namespace.
   allowExternalClients: false
+  # OpenShift DNS commonly exposes service port 53 through endpoint port 5353.
+  dnsPorts: [53, 5353]
   extraIngress: []
   extraEgress: []
 

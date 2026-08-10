@@ -40,7 +40,9 @@ spec:
     # Do not constrain DNS by pod/namespace selector: some distributions expose
     # DNS through host-network or node-local endpoints that selectors cannot match.
     - ports:
-        - {protocol: UDP, port: 53}
-        - {protocol: TCP, port: 53}
+        {{- range .Values.networkPolicy.dnsPorts }}
+        - {protocol: UDP, port: {{ . }}}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
     {{- with .Values.networkPolicy.extraEgress }}{{ toYaml . | nindent 4 }}{{- end }}
 {{- end }}

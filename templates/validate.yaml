@@ -13,6 +13,7 @@
   {{- if and (eq .Values.tls.provider "existingSecret") (or (empty .Values.tls.existingSecret.controllerSecretName) (empty .Values.tls.existingSecret.brokerSecretName)) }}{{ fail "both existing TLS Secret names are required" }}{{ end -}}
 {{- end -}}
 {{- if not (has .Values.tls.clientAuth (list "none" "required")) }}{{ fail "tls.clientAuth must be none or required" }}{{ end -}}
+{{- if and .Values.volumePermissions.enabled (not (or .Values.controller.persistence.enabled .Values.broker.persistence.enabled)) }}{{ fail "volumePermissions.enabled requires controller or broker persistence" }}{{ end -}}
 {{- $reserved := list "process.roles" "node.id" "controller.quorum.bootstrap.servers" "controller.quorum.voters" "controller.listener.names" "listeners" "advertised.listeners" "listener.security.protocol.map" "inter.broker.listener.name" "log.dirs" "metadata.log.dir" -}}
 {{- range $key, $_ := .Values.kafkaConfig }}{{ if has $key $reserved }}{{ fail (printf "kafkaConfig cannot override chart-managed property %s" $key) }}{{ end }}{{ end -}}
 {{- range $key, $_ := .Values.controller.extraConfig }}{{ if has $key $reserved }}{{ fail (printf "controller.extraConfig cannot override chart-managed property %s" $key) }}{{ end }}{{ end -}}

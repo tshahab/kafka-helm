@@ -12,6 +12,7 @@ data:
     listeners={{ .Values.listeners.controller.name }}://:{{ .Values.listeners.controller.port }}
     listener.security.protocol.map={{ .Values.listeners.controller.name }}:{{ ternary "SSL" "PLAINTEXT" .Values.tls.enabled }}
     metadata.log.dir={{ ternary "/var/lib/kafka/data/metadata" "/tmp/kafka-data/metadata" .Values.controller.persistence.enabled }}
+    log.dirs={{ ternary "/var/lib/kafka/data/metadata" "/tmp/kafka-data/metadata" .Values.controller.persistence.enabled }}
     {{- if .Values.tls.enabled }}
     ssl.keystore.type=PKCS12
     ssl.keystore.location=/etc/kafka/tls/keystore.p12
@@ -117,7 +118,7 @@ data:
       exec /opt/kafka/bin/kafka-server-start.sh /tmp/server.properties
     fi
 
-    format_args=(--cluster-id "${cluster_id}" --config /tmp/server.properties)
+    format_args=(--cluster-id "${cluster_id}" --config /tmp/server.properties --ignore-formatted)
     if [[ "${role}" == "controller" ]]; then
       initial_controllers=""
       if (( ordinal >= INITIAL_CONTROLLER_REPLICAS )); then
