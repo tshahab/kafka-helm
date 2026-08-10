@@ -1,0 +1,138 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "kafka-kraft.fullname" . }}-config
+  labels:
+    {{- include "kafka-kraft.labels" . | nindent 4 }}
+data:
+  controller.properties: |
+    process.roles=controller
+    controller.listener.names={{ .Values.listeners.controller.name }}
+    controller.quorum.bootstrap.servers={{ include "kafka-kraft.controllerBootstrapServers" . }}
+    listeners={{ .Values.listeners.controller.name }}://:{{ .Values.listeners.controller.port }}
+    listener.security.protocol.map={{ .Values.listeners.controller.name }}:{{ ternary "SSL" "PLAINTEXT" .Values.tls.enabled }}
+    metadata.log.dir={{ ternary "/var/lib/kafka/data/metadata" "/tmp/kafka-data/metadata" .Values.controller.persistence.enabled }}
+    {{- if .Values.tls.enabled }}
+    ssl.keystore.type=PKCS12
+    ssl.keystore.location=/etc/kafka/tls/keystore.p12
+    ssl.keystore.password=${TLS_STORE_PASSWORD}
+    ssl.key.password=${TLS_STORE_PASSWORD}
+    ssl.truststore.type=PKCS12
+    ssl.truststore.location=/etc/kafka/tls/truststore.p12
+    ssl.truststore.password=${TLS_STORE_PASSWORD}
+    listener.name.{{ lower .Values.listeners.controller.name }}.ssl.client.auth=required
+    ssl.endpoint.identification.algorithm=https
+    {{- end }}
+    {{- range $key, $value := .Values.controller.extraConfig }}
+    {{ $key }}={{ $value }}
+    {{- end }}
+  broker.properties: |
+    process.roles=broker
+    controller.listener.names={{ .Values.listeners.controller.name }}
+    controller.quorum.bootstrap.servers={{ include "kafka-kraft.controllerBootstrapServers" . }}
+    listeners={{ .Values.listeners.interBroker.name }}://:{{ .Values.listeners.interBroker.port }},{{ .Values.listeners.client.name }}://:{{ .Values.listeners.client.port }}
+    inter.broker.listener.name={{ .Values.listeners.interBroker.name }}
+    listener.security.protocol.map={{ .Values.listeners.controller.name }}:{{ ternary "SSL" "PLAINTEXT" .Values.tls.enabled }},{{ .Values.listeners.interBroker.name }}:{{ ternary "SSL" "PLAINTEXT" .Values.tls.enabled }},{{ .Values.listeners.client.name }}:{{ ternary "SSL" "PLAINTEXT" .Values.tls.enabled }}
+    log.dirs={{ ternary "/var/lib/kafka/data/logs" "/tmp/kafka-data/logs" .Values.broker.persistence.enabled }}
+    {{- range $key, $value := .Values.kafkaConfig }}
+    {{ $key }}={{ $value }}
+    {{- end }}
+    {{- if .Values.tls.enabled }}
+    ssl.keystore.type=PKCS12
+    ssl.keystore.location=/etc/kafka/tls/keystore.p12
+    ssl.keystore.password=${TLS_STORE_PASSWORD}
+    ssl.key.password=${TLS_STORE_PASSWORD}
+    ssl.truststore.type=PKCS12
+    ssl.truststore.location=/etc/kafka/tls/truststore.p12
+    ssl.truststore.password=${TLS_STORE_PASSWORD}
+    listener.name.{{ lower .Values.listeners.interBroker.name }}.ssl.client.auth=required
+    listener.name.{{ lower .Values.listeners.client.name }}.ssl.client.auth={{ .Values.tls.clientAuth }}
+    ssl.endpoint.identification.algorithm=https
+    {{- end }}
+    {{- range $key, $value := .Values.broker.extraConfig }}
+    {{ $key }}={{ $value }}
+    {{- end }}
+  start.sh: |
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    role="${KAFKA_ROLE}"
+    ordinal="${HOSTNAME##*-}"
+    if ! [[ "${ordinal}" =~ ^[0-9]+$ ]]; then
+      echo "Cannot derive StatefulSet ordinal from HOSTNAME=${HOSTNAME}" >&2
+      exit 1
+    fi
+
+    # emptyDir survives container restarts within a Pod. Always recreate the
+    # generated configuration so stale ownership or modes cannot block startup.
+    rm -f /tmp/server.properties
+
+    if [[ "${role}" == "controller" ]]; then
+      node_id=$((CONTROLLER_NODE_ID_BASE + ordinal))
+      umask 077
+      dd if=/opt/chart-config/controller.properties of=/tmp/server.properties status=none
+      data_base={{ ternary "/var/lib/kafka/data" "/tmp/kafka-data" .Values.controller.persistence.enabled | quote }}
+    else
+      node_id=$((BROKER_NODE_ID_BASE + ordinal))
+      umask 077
+      dd if=/opt/chart-config/broker.properties of=/tmp/server.properties status=none
+      data_base={{ ternary "/var/lib/kafka/data" "/tmp/kafka-data" .Values.broker.persistence.enabled | quote }}
+      pod_dns="${HOSTNAME}.{{ include "kafka-kraft.brokerHeadless" . }}.${POD_NAMESPACE}.svc.${CLUSTER_DOMAIN}"
+      printf '\nadvertised.listeners={{ .Values.listeners.interBroker.name }}://%s:{{ .Values.listeners.interBroker.port }},{{ .Values.listeners.client.name }}://%s:{{ .Values.listeners.client.port }}\n' "${pod_dns}" "${pod_dns}" >> /tmp/server.properties
+    fi
+    printf '\nnode.id=%s\n' "${node_id}" >> /tmp/server.properties
+
+    {{- if .Values.tls.enabled }}
+    TLS_STORE_PASSWORD="$(cat "/opt/kafka-secrets/tls-password/{{ .Values.tls.passwordSecret.key }}")"
+    if ! [[ "${TLS_STORE_PASSWORD}" =~ ^[A-Za-z0-9._~!@#%^+=,:/-]{16,128}$ ]]; then
+      echo "TLS PKCS12 password must be 16-128 characters from the documented safe character set" >&2
+      exit 1
+    fi
+    export TLS_STORE_PASSWORD
+    sed -i "s|\${TLS_STORE_PASSWORD}|${TLS_STORE_PASSWORD//|/\\|}|g" /tmp/server.properties
+    chmod 0600 /tmp/server.properties
+    {{- end }}
+
+    cluster_id="$(cat "/opt/kafka-secrets/identity/{{ .Values.kraft.clusterIdKey }}")"
+    if [[ "${role}" == "controller" ]]; then
+      meta_file="${data_base}/metadata/meta.properties"
+    else
+      meta_file="${data_base}/logs/meta.properties"
+    fi
+    if [[ -f "${meta_file}" ]]; then
+      actual_cluster_id="$(awk -F= '$1=="cluster.id" {print $2}' "${meta_file}")"
+      actual_node_id="$(awk -F= '$1=="node.id" {print $2}' "${meta_file}")"
+      if [[ "${actual_cluster_id}" != "${cluster_id}" || "${actual_node_id}" != "${node_id}" ]]; then
+        echo "Existing storage identity mismatch; refusing to start or reformat" >&2
+        exit 1
+      fi
+      if [[ "${role}" == "controller" ]] && (( ordinal < INITIAL_CONTROLLER_REPLICAS )); then
+        expected_directory_id="$(cat "/opt/kafka-secrets/identity/{{ .Values.kraft.controllerDirectoryIdKeyPrefix }}${ordinal}{{ .Values.kraft.controllerDirectoryIdKeySuffix }}")"
+        actual_directory_id="$(awk -F= '$1=="directory.id" {print $2}' "${meta_file}")"
+        if [[ "${actual_directory_id}" != "${expected_directory_id}" ]]; then
+          echo "Existing controller directory identity mismatch; refusing to start" >&2
+          exit 1
+        fi
+      fi
+      exec /opt/kafka/bin/kafka-server-start.sh /tmp/server.properties
+    fi
+
+    format_args=(--cluster-id "${cluster_id}" --config /tmp/server.properties)
+    if [[ "${role}" == "controller" ]]; then
+      initial_controllers=""
+      if (( ordinal >= INITIAL_CONTROLLER_REPLICAS )); then
+        format_args+=(--no-initial-controllers)
+      else
+      for ((i=0; i<INITIAL_CONTROLLER_REPLICAS; i++)); do
+        directory_id="$(cat "/opt/kafka-secrets/identity/{{ .Values.kraft.controllerDirectoryIdKeyPrefix }}${i}{{ .Values.kraft.controllerDirectoryIdKeySuffix }}")"
+        entry="$((CONTROLLER_NODE_ID_BASE + i))@{{ include "kafka-kraft.fullname" . }}-controller-${i}.{{ include "kafka-kraft.controllerHeadless" . }}.${POD_NAMESPACE}.svc.${CLUSTER_DOMAIN}:{{ .Values.listeners.controller.port }}:${directory_id}"
+        [[ -n "${initial_controllers}" ]] && initial_controllers+=","
+        initial_controllers+="${entry}"
+      done
+      format_args+=(--initial-controllers "${initial_controllers}")
+      fi
+    else
+      format_args+=(--no-initial-controllers)
+    fi
+    /opt/kafka/bin/kafka-storage.sh format "${format_args[@]}"
+    exec /opt/kafka/bin/kafka-server-start.sh /tmp/server.properties

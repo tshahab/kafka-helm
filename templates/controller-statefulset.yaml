@@ -1,0 +1,152 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "kafka-kraft.fullname" . }}-controller
+  labels:
+    {{- include "kafka-kraft.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  serviceName: {{ include "kafka-kraft.controllerHeadless" . }}
+  replicas: {{ .Values.controller.replicas }}
+  podManagementPolicy: Parallel
+  updateStrategy:
+    {{- toYaml .Values.controller.updateStrategy | nindent 4 }}
+  selector:
+    matchLabels:
+      {{- include "kafka-kraft.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: controller
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  template:
+    metadata:
+      labels:
+        {{- include "kafka-kraft.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: controller
+        {{- with .Values.controller.podLabels }}{{ toYaml . | nindent 8 }}{{- end }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.controller.podAnnotations }}{{ toYaml . | nindent 8 }}{{- end }}
+    spec:
+      serviceAccountName: {{ include "kafka-kraft.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- include "kafka-kraft.podSecurityContext" . | nindent 8 }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: kafka
+          image: {{ include "kafka-kraft.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [/bin/bash, /opt/chart-config/start.sh]
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          env:
+            - {name: KAFKA_HEAP_OPTS, value: {{ .Values.controller.heapOpts | quote }}}
+            - {name: LOG_DIR, value: /tmp/kafka-logs}
+            - {name: KAFKA_ROLE, value: controller}
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: CLUSTER_DOMAIN, value: {{ .Values.clusterDomain | quote }}}
+            - {name: CONTROLLER_REPLICAS, value: {{ .Values.controller.replicas | quote }}}
+            - {name: INITIAL_CONTROLLER_REPLICAS, value: {{ .Values.kraft.initialControllerReplicas | quote }}}
+            - {name: CONTROLLER_NODE_ID_BASE, value: {{ .Values.controller.nodeIdBase | quote }}}
+            - {name: BROKER_NODE_ID_BASE, value: {{ .Values.broker.nodeIdBase | quote }}}
+          ports:
+            - {name: controller, containerPort: {{ .Values.listeners.controller.port }}}
+          resources:
+            {{- toYaml .Values.controller.resources | nindent 12 }}
+          startupProbe:
+            tcpSocket: {port: controller}
+            {{- toYaml .Values.probes.startup | nindent 12 }}
+          readinessProbe:
+            tcpSocket: {port: controller}
+            {{- toYaml .Values.probes.readiness | nindent 12 }}
+          livenessProbe:
+            exec: {command: [/bin/bash, -ec, "kill -0 1"]}
+            {{- toYaml .Values.probes.liveness | nindent 12 }}
+          volumeMounts:
+            - {name: runtime, mountPath: /tmp}
+            {{- if .Values.controller.persistence.enabled }}
+            - {name: data, mountPath: /var/lib/kafka/data}
+            {{- end }}
+            - {name: config, mountPath: /opt/chart-config, readOnly: true}
+            - {name: identity, mountPath: /opt/kafka-secrets/identity, readOnly: true}
+            {{- if .Values.tls.enabled }}
+            - {name: tls, mountPath: /etc/kafka/tls, readOnly: true}
+            - {name: tls-password, mountPath: /opt/kafka-secrets/tls-password, readOnly: true}
+            {{- end }}
+      volumes:
+        - name: runtime
+          emptyDir: {}
+        - name: config
+          configMap:
+            name: {{ include "kafka-kraft.fullname" . }}-config
+            defaultMode: 0555
+        - name: identity
+          secret:
+            secretName: {{ include "kafka-kraft.identitySecret" . }}
+        {{- if .Values.tls.enabled }}
+        - name: tls
+          secret:
+            secretName: {{ include "kafka-kraft.controllerTlsSecret" . }}
+        - name: tls-password
+          secret:
+            secretName: {{ .Values.tls.passwordSecret.name }}
+        {{- end }}
+      {{- with .Values.controller.nodeSelector }}
+      nodeSelector: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.controller.tolerations }}
+      tolerations: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.controller.affinity }}
+      affinity: {{ toYaml .Values.controller.affinity | nindent 8 }}
+      {{- else if ne .Values.controller.podAntiAffinity "none" }}
+      affinity:
+        podAntiAffinity:
+          {{ ternary "requiredDuringSchedulingIgnoredDuringExecution" "preferredDuringSchedulingIgnoredDuringExecution" (eq .Values.controller.podAntiAffinity "required") }}:
+            {{- if eq .Values.controller.podAntiAffinity "required" }}
+            - labelSelector:
+                matchLabels:
+                  {{- include "kafka-kraft.selectorLabels" . | nindent 18 }}
+                  app.kubernetes.io/component: controller
+              topologyKey: kubernetes.io/hostname
+            {{- else }}
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    {{- include "kafka-kraft.selectorLabels" . | nindent 20 }}
+                    app.kubernetes.io/component: controller
+                topologyKey: kubernetes.io/hostname
+            {{- end }}
+      {{- end }}
+      {{- with .Values.controller.topologySpreadConstraints }}
+      topologySpreadConstraints: {{ toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if .Values.controller.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        annotations:
+          {{- toYaml .Values.controller.persistence.annotations | nindent 10 }}
+      spec:
+        accessModes: {{ toYaml .Values.controller.persistence.accessModes | nindent 10 }}
+        {{- if .Values.controller.persistence.storageClass }}
+        storageClassName: {{ .Values.controller.persistence.storageClass | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.controller.persistence.size }}
+  {{- end }}

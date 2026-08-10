@@ -1,0 +1,67 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kafka-kraft.controllerHeadless" . }}
+  labels:
+    {{- include "kafka-kraft.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+  {{- with .Values.service.headless.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "kafka-kraft.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+  ports:
+    - name: controller
+      port: {{ .Values.listeners.controller.port }}
+      targetPort: controller
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kafka-kraft.brokerHeadless" . }}
+  labels:
+    {{- include "kafka-kraft.labels" . | nindent 4 }}
+    app.kubernetes.io/component: broker
+  {{- with .Values.service.headless.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "kafka-kraft.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: broker
+  ports:
+    - name: interbroker
+      port: {{ .Values.listeners.interBroker.port }}
+      targetPort: interbroker
+    - name: client
+      port: {{ .Values.listeners.client.port }}
+      targetPort: client
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kafka-kraft.bootstrapService" . }}
+  labels:
+    {{- include "kafka-kraft.labels" . | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "kafka-kraft.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: broker
+  ports:
+    - name: client
+      port: {{ .Values.service.clientPort }}
+      targetPort: client
+

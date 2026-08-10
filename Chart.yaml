@@ -1,0 +1,24 @@
+apiVersion: v2
+name: kafka-kraft
+description: A production-oriented Helm chart for Apache Kafka in KRaft mode using the official Apache Kafka image
+type: application
+version: 0.1.0
+appVersion: "4.2.0"
+kubeVersion: ">=1.27.0-0"
+home: https://kafka.apache.org/
+icon: https://kafka.apache.org/logos/kafka_logo--simple.png
+sources:
+  - https://github.com/apache/kafka
+maintainers:
+  - name: Teknosys Platform Engineering
+keywords:
+  - kafka
+  - kraft
+  - streaming
+  - messaging
+annotations:
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/category: streaming-messaging
+  artifacthub.io/images: |
+    - name: kafka
+      image: docker.io/apache/kafka:4.2.0

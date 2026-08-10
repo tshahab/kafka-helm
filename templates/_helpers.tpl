@@ -1,0 +1,79 @@
+{{- define "kafka-kraft.name" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "kafka-kraft.fullname" -}}
+{{- $raw := ternary .Values.fullnameOverride (printf "%s-%s" .Release.Name (include "kafka-kraft.name" .)) (ne .Values.fullnameOverride "") -}}
+{{- if gt (len $raw) 40 -}}
+{{- printf "%s-%s" ($raw | trunc 32 | trimSuffix "-") ($raw | sha256sum | trunc 7) -}}
+{{- else -}}{{- $raw | trimSuffix "-" -}}{{- end -}}
+{{- end -}}
+
+{{- define "kafka-kraft.labels" -}}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
+app.kubernetes.io/name: {{ include "kafka-kraft.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- with .Values.commonLabels }}
+{{ toYaml . }}
+{{- end }}
+{{- end -}}
+
+{{- define "kafka-kraft.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "kafka-kraft.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
+{{- define "kafka-kraft.image" -}}
+{{- if .Values.image.digest -}}
+{{ printf "%s/%s@%s" .Values.image.registry .Values.image.repository .Values.image.digest }}
+{{- else -}}
+{{ printf "%s/%s:%s" .Values.image.registry .Values.image.repository .Values.image.tag }}
+{{- end -}}
+{{- end -}}
+
+{{- define "kafka-kraft.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create -}}
+{{- default (include "kafka-kraft.fullname" .) .Values.serviceAccount.name -}}
+{{- else -}}
+{{- required "serviceAccount.name is required when serviceAccount.create=false" .Values.serviceAccount.name -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "kafka-kraft.identitySecret" -}}
+{{- default (printf "%s-kraft-identity" (include "kafka-kraft.fullname" .)) .Values.kraft.existingSecret -}}
+{{- end -}}
+
+{{- define "kafka-kraft.controllerHeadless" -}}{{ include "kafka-kraft.fullname" . }}-controller-headless{{- end -}}
+{{- define "kafka-kraft.brokerHeadless" -}}{{ include "kafka-kraft.fullname" . }}-broker-headless{{- end -}}
+{{- define "kafka-kraft.bootstrapService" -}}{{ include "kafka-kraft.fullname" . }}-bootstrap{{- end -}}
+
+{{- define "kafka-kraft.controllerTlsSecret" -}}
+{{- if eq .Values.tls.provider "certManager" -}}
+{{- default (printf "%s-controller-tls" (include "kafka-kraft.fullname" .)) .Values.tls.certManager.controllerSecretName -}}
+{{- else -}}
+{{- .Values.tls.existingSecret.controllerSecretName -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "kafka-kraft.brokerTlsSecret" -}}
+{{- if eq .Values.tls.provider "certManager" -}}
+{{- default (printf "%s-broker-tls" (include "kafka-kraft.fullname" .)) .Values.tls.certManager.brokerSecretName -}}
+{{- else -}}
+{{- .Values.tls.existingSecret.brokerSecretName -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "kafka-kraft.controllerBootstrapServers" -}}
+{{- printf "%s.%s.svc.%s:%v" (include "kafka-kraft.controllerHeadless" .) .Release.Namespace .Values.clusterDomain .Values.listeners.controller.port -}}
+{{- end -}}
+
+{{- define "kafka-kraft.podSecurityContext" -}}
+{{- $isOpenShift := .Capabilities.APIVersions.Has "security.openshift.io/v1" -}}
+{{- $adapt := eq .Values.compatibility.openshift.adaptSecurityContext "force" -}}
+{{- if and (eq .Values.compatibility.openshift.adaptSecurityContext "auto") $isOpenShift -}}{{- $adapt = true -}}{{- end -}}
+{{- if $adapt -}}
+{{- omit .Values.podSecurityContext "fsGroup" "fsGroupChangePolicy" | toYaml -}}
+{{- else -}}{{- toYaml .Values.podSecurityContext -}}{{- end -}}
+{{- end -}}

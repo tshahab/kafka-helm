@@ -1,0 +1,32 @@
+{{- if .Values.controller.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "kafka-kraft.fullname" . }}-controller
+  labels:
+    {{- include "kafka-kraft.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: {{ .Values.controller.podDisruptionBudget.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "kafka-kraft.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: controller
+{{- end }}
+{{- if and .Values.controller.podDisruptionBudget.enabled .Values.broker.podDisruptionBudget.enabled }}
+---
+{{- end }}
+{{- if .Values.broker.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "kafka-kraft.fullname" . }}-broker
+  labels:
+    {{- include "kafka-kraft.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: {{ .Values.broker.podDisruptionBudget.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "kafka-kraft.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: broker
+{{- end }}
+

@@ -1,0 +1,12 @@
+# Ephemeral UAT example. Supply the identity Secret before installation.
+controller:
+  resources:
+    requests: {cpu: "1", memory: 4Gi}
+    limits: {memory: 4Gi}
+broker:
+  resources:
+    requests: {cpu: "2", memory: 8Gi}
+    limits: {memory: 8Gi}
+tls:
+  enabled: false
+

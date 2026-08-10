@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "nameOverride": {"type": "string"},
+    "fullnameOverride": {"type": "string"},
+    "clusterDomain": {"type": "string", "minLength": 1},
+    "image": {
+      "type": "object", "additionalProperties": false,
+      "required": ["registry", "repository", "tag", "digest", "pullPolicy", "pullSecrets"],
+      "properties": {
+        "registry": {"type": "string", "minLength": 1},
+        "repository": {"type": "string", "minLength": 1},
+        "tag": {"type": "string", "not": {"const": "latest"}},
+        "digest": {"type": "string", "pattern": "^$|^sha256:[a-f0-9]{64}$"},
+        "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]},
+        "pullSecrets": {"type": "array", "items": {"type": "object"}}
+      }
+    },
+    "kraft": {
+      "type": "object", "additionalProperties": false,
+      "required": ["existingSecret", "clusterIdKey", "controllerDirectoryIdKeyPrefix", "controllerDirectoryIdKeySuffix", "initialControllerReplicas"],
+      "properties": {
+        "existingSecret": {"type": "string", "minLength": 1},
+        "clusterIdKey": {"type": "string", "minLength": 1},
+        "controllerDirectoryIdKeyPrefix": {"type": "string"},
+        "controllerDirectoryIdKeySuffix": {"type": "string"},
+        "initialControllerReplicas": {"type": "integer", "minimum": 1}
+      }
+    },
+    "listeners": {
+      "type": "object", "additionalProperties": false,
+      "required": ["controller", "interBroker", "client"],
+      "properties": {
+        "controller": {"$ref": "#/definitions/listener"},
+        "interBroker": {"$ref": "#/definitions/listener"},
+        "client": {"$ref": "#/definitions/listener"}
+      }
+    },
+    "service": {
+      "type": "object", "additionalProperties": false,
+      "required": ["annotations", "clientPort", "headless"],
+      "properties": {
+        "annotations": {"$ref": "#/definitions/stringMap"},
+        "clientPort": {"$ref": "#/definitions/port"},
+        "headless": {"type": "object", "additionalProperties": false, "required": ["annotations"], "properties": {"annotations": {"$ref": "#/definitions/stringMap"}}}
+      }
+    },
+    "controller": {"$ref": "#/definitions/role"},
+    "broker": {"$ref": "#/definitions/role"},
+    "tls": {
+      "type": "object", "additionalProperties": false,
+      "required": ["enabled", "clientAuth", "provider", "passwordSecret", "certManager", "existingSecret"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "clientAuth": {"enum": ["none", "required"]},
+        "provider": {"enum": ["certManager", "existingSecret"]},
+        "passwordSecret": {"$ref": "#/definitions/secretKeyRef"},
+        "certManager": {"type": "object"},
+        "existingSecret": {"type": "object"}
+      }
+    },
+    "kafkaConfig": {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean"]}},
+    "podSecurityContext": {"type": "object"},
+    "containerSecurityContext": {"type": "object"},
+    "serviceAccount": {
+      "type": "object", "additionalProperties": false,
+      "required": ["create", "name", "annotations", "automountServiceAccountToken"],
+      "properties": {"create": {"type": "boolean"}, "name": {"type": "string"}, "annotations": {"$ref": "#/definitions/stringMap"}, "automountServiceAccountToken": {"type": "boolean"}}
+    },
+    "networkPolicy": {
+      "type": "object", "additionalProperties": false,
+      "required": ["enabled", "allowExternalClients", "extraIngress", "extraEgress"],
+      "properties": {"enabled": {"type": "boolean"}, "allowExternalClients": {"type": "boolean"}, "extraIngress": {"type": "array"}, "extraEgress": {"type": "array"}}
+    },
+    "probes": {
+      "type": "object", "additionalProperties": false,
+      "required": ["startup", "readiness", "liveness"],
+      "properties": {"startup": {"$ref": "#/definitions/probe"}, "readiness": {"$ref": "#/definitions/probe"}, "liveness": {"$ref": "#/definitions/probe"}}
+    },
+    "terminationGracePeriodSeconds": {"type": "integer", "minimum": 30},
+    "priorityClassName": {"type": "string"},
+    "commonLabels": {"$ref": "#/definitions/stringMap"},
+    "commonAnnotations": {"$ref": "#/definitions/stringMap"},
+    "compatibility": {"type": "object", "additionalProperties": false, "required": ["openshift"], "properties": {"openshift": {"type": "object", "additionalProperties": false, "required": ["adaptSecurityContext"], "properties": {"adaptSecurityContext": {"enum": ["auto", "force", "disabled"]}}}}}
+  },
+  "required": ["image", "kraft", "controller", "broker", "tls"],
+  "definitions": {
+    "port": {"type": "integer", "minimum": 1024, "maximum": 65535},
+    "stringMap": {"type": "object", "additionalProperties": {"type": "string"}},
+    "listener": {"type": "object", "additionalProperties": false, "required": ["name", "port"], "properties": {"name": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"}, "port": {"$ref": "#/definitions/port"}}},
+    "secretKeyRef": {"type": "object", "additionalProperties": false, "required": ["name", "key"], "properties": {"name": {"type": "string"}, "key": {"type": "string", "minLength": 1}}},
+    "probe": {"type": "object", "additionalProperties": false, "required": ["failureThreshold", "periodSeconds", "timeoutSeconds"], "properties": {"failureThreshold": {"type": "integer", "minimum": 1}, "periodSeconds": {"type": "integer", "minimum": 1}, "timeoutSeconds": {"type": "integer", "minimum": 1}}},
+    "role": {
+      "type": "object",
+      "required": ["replicas", "nodeIdBase", "persistence"],
+      "properties": {
+        "replicas": {"type": "integer", "minimum": 1},
+        "nodeIdBase": {"type": "integer", "minimum": 0},
+        "heapOpts": {"type": "string"},
+        "resources": {"type": "object"},
+        "persistence": {
+          "type": "object",
+          "required": ["enabled", "size", "storageClass", "accessModes"],
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "size": {"type": "string", "minLength": 1},
+            "storageClass": {"type": "string"},
+            "accessModes": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+            "annotations": {"type": "object"}
+          }
+        },
+        "podDisruptionBudget": {"type": "object"},
+        "updateStrategy": {"type": "object"},
+        "podAnnotations": {"type": "object"},
+        "podLabels": {"type": "object"},
+        "nodeSelector": {"type": "object"},
+        "tolerations": {"type": "array"},
+        "affinity": {"type": "object"},
+        "topologySpreadConstraints": {"type": "array"}
+        ,"podAntiAffinity": {"enum": ["preferred", "required", "none"]}
+        ,"extraConfig": {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean"]}}
+      },
+      "additionalProperties": false
+    }
+  }
+}

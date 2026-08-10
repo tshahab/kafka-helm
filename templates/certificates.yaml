@@ -1,0 +1,62 @@
+{{- if and .Values.tls.enabled (eq .Values.tls.provider "certManager") }}
+{{- $fullname := include "kafka-kraft.fullname" . -}}
+{{- $namespace := .Release.Namespace -}}
+{{- $passwordName := .Values.tls.passwordSecret.name -}}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $fullname }}-controller
+  labels:
+    {{- include "kafka-kraft.labels" . | nindent 4 }}
+spec:
+  secretName: {{ include "kafka-kraft.controllerTlsSecret" . }}
+  duration: {{ .Values.tls.certManager.duration }}
+  renewBefore: {{ .Values.tls.certManager.renewBefore }}
+  issuerRef:
+    {{- toYaml .Values.tls.certManager.issuerRef | nindent 4 }}
+  privateKey:
+    algorithm: {{ .Values.tls.certManager.privateKey.algorithm }}
+    size: {{ .Values.tls.certManager.privateKey.size }}
+    rotationPolicy: Always
+  usages: [server auth, client auth]
+  dnsNames:
+    - {{ printf "*.%s.%s.svc" (include "kafka-kraft.controllerHeadless" .) $namespace | quote }}
+    - {{ printf "*.%s.%s.svc.%s" (include "kafka-kraft.controllerHeadless" .) $namespace .Values.clusterDomain | quote }}
+  keystores:
+    pkcs12:
+      create: true
+      profile: {{ .Values.tls.certManager.pkcs12Profile }}
+      passwordSecretRef:
+        name: {{ $passwordName }}
+        key: {{ .Values.tls.passwordSecret.key }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $fullname }}-broker
+  labels:
+    {{- include "kafka-kraft.labels" . | nindent 4 }}
+spec:
+  secretName: {{ include "kafka-kraft.brokerTlsSecret" . }}
+  duration: {{ .Values.tls.certManager.duration }}
+  renewBefore: {{ .Values.tls.certManager.renewBefore }}
+  issuerRef:
+    {{- toYaml .Values.tls.certManager.issuerRef | nindent 4 }}
+  privateKey:
+    algorithm: {{ .Values.tls.certManager.privateKey.algorithm }}
+    size: {{ .Values.tls.certManager.privateKey.size }}
+    rotationPolicy: Always
+  usages: [server auth, client auth]
+  dnsNames:
+    - {{ printf "*.%s.%s.svc" (include "kafka-kraft.brokerHeadless" .) $namespace | quote }}
+    - {{ printf "*.%s.%s.svc.%s" (include "kafka-kraft.brokerHeadless" .) $namespace .Values.clusterDomain | quote }}
+    - {{ printf "%s.%s.svc" (include "kafka-kraft.bootstrapService" .) $namespace | quote }}
+    - {{ printf "%s.%s.svc.%s" (include "kafka-kraft.bootstrapService" .) $namespace .Values.clusterDomain | quote }}
+  keystores:
+    pkcs12:
+      create: true
+      profile: {{ .Values.tls.certManager.pkcs12Profile }}
+      passwordSecretRef:
+        name: {{ $passwordName }}
+        key: {{ .Values.tls.passwordSecret.key }}
+{{- end }}

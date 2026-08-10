@@ -1,0 +1,9 @@
+Kafka bootstrap address:
+  {{ include "kafka-kraft.bootstrapService" . }}.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}:{{ .Values.service.clientPort }}
+
+WARNING: persistence is {{ ternary "enabled" "DISABLED" (or .Values.controller.persistence.enabled .Values.broker.persistence.enabled) }}.
+WARNING: TLS is {{ ternary "enabled" "DISABLED" .Values.tls.enabled }}.
+
+This chart requires the KRaft identity Secret {{ include "kafka-kraft.identitySecret" . }}.
+See README.md for identity generation, production hardening, scaling, and upgrade procedures.
+

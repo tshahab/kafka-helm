@@ -1,0 +1,181 @@
+# Default values intentionally create an ephemeral, plaintext cluster.
+# Review README.md and examples/production-values.yaml before production use.
+
+nameOverride: ""
+fullnameOverride: ""
+clusterDomain: cluster.local
+
+image:
+  registry: docker.io
+  repository: apache/kafka
+  tag: "4.2.0"
+  digest: ""
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+kraft:
+  # Existing Secret contract:
+  #   cluster-id
+  #   controller-0-directory-id ... controller-N-directory-id
+  # Generate values with: docker run --rm apache/kafka:4.2.0 /opt/kafka/bin/kafka-storage.sh random-uuid
+  existingSecret: kafka-kraft-identity
+  clusterIdKey: cluster-id
+  controllerDirectoryIdKeyPrefix: controller-
+  controllerDirectoryIdKeySuffix: -directory-id
+  # Immutable after bootstrap. New controllers above this ordinal are formatted
+  # with --no-initial-controllers and must be added with kafka-metadata-quorum.sh.
+  initialControllerReplicas: 3
+
+listeners:
+  controller:
+    name: CONTROLLER
+    port: 9093
+  interBroker:
+    name: INTERBROKER
+    port: 9094
+  client:
+    name: CLIENT
+    port: 9092
+
+service:
+  annotations: {}
+  clientPort: 9092
+  headless:
+    annotations: {}
+
+controller:
+  replicas: 3
+  nodeIdBase: 0
+  heapOpts: "-Xms2g -Xmx2g"
+  resources: {}
+  persistence:
+    enabled: false
+    size: 10Gi
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+    annotations: {}
+  podDisruptionBudget:
+    enabled: true
+    maxUnavailable: 1
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate: {}
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  podAntiAffinity: preferred
+  extraConfig: {}
+
+broker:
+  replicas: 3
+  nodeIdBase: 100
+  heapOpts: "-Xms4g -Xmx4g"
+  resources: {}
+  persistence:
+    enabled: false
+    size: 100Gi
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+    annotations: {}
+  podDisruptionBudget:
+    enabled: true
+    maxUnavailable: 1
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate: {}
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  podAntiAffinity: preferred
+  extraConfig: {}
+
+tls:
+  enabled: false
+  # none or required. Applies only to the client listener; internal TLS is always mutual.
+  clientAuth: none
+  # certManager or existingSecret
+  provider: certManager
+  passwordSecret:
+    name: ""
+    key: password
+  certManager:
+    issuerRef:
+      name: ""
+      kind: ClusterIssuer
+      group: cert-manager.io
+    duration: 2160h
+    renewBefore: 360h
+    privateKey:
+      algorithm: RSA
+      size: 3072
+    pkcs12Profile: Modern2023
+    controllerSecretName: ""
+    brokerSecretName: ""
+  existingSecret:
+    # Each Secret must contain keystore.p12 and truststore.p12.
+    controllerSecretName: ""
+    brokerSecretName: ""
+
+kafkaConfig:
+  num.partitions: "3"
+  default.replication.factor: "3"
+  min.insync.replicas: "2"
+  offsets.topic.replication.factor: "3"
+  transaction.state.log.replication.factor: "3"
+  transaction.state.log.min.isr: "2"
+  auto.create.topics.enable: "false"
+
+podSecurityContext:
+  runAsNonRoot: true
+  fsGroup: 1000
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  automountServiceAccountToken: false
+
+networkPolicy:
+  enabled: true
+  # false allows client traffic only from pods in the release namespace.
+  allowExternalClients: false
+  extraIngress: []
+  extraEgress: []
+
+probes:
+  startup:
+    failureThreshold: 60
+    periodSeconds: 10
+    timeoutSeconds: 5
+  readiness:
+    failureThreshold: 6
+    periodSeconds: 10
+    timeoutSeconds: 5
+  liveness:
+    failureThreshold: 6
+    periodSeconds: 20
+    timeoutSeconds: 5
+
+terminationGracePeriodSeconds: 120
+priorityClassName: ""
+commonLabels: {}
+commonAnnotations: {}
+
+compatibility:
+  openshift:
+    # auto removes fixed fsGroup settings when the OpenShift security API is available.
+    adaptSecurityContext: auto

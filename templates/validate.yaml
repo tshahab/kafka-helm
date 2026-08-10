@@ -1,0 +1,27 @@
+{{- $controllerEnd := add (int .Values.controller.nodeIdBase) (int .Values.controller.replicas) -}}
+{{- $brokerEnd := add (int .Values.broker.nodeIdBase) (int .Values.broker.replicas) -}}
+{{- if lt (int .Values.controller.replicas) 1 }}{{ fail "controller.replicas must be at least 1" }}{{ end -}}
+{{- if lt (int .Values.broker.replicas) 1 }}{{ fail "broker.replicas must be at least 1" }}{{ end -}}
+{{- if or (lt (int .Values.kraft.initialControllerReplicas) 1) (gt (int .Values.kraft.initialControllerReplicas) (int .Values.controller.replicas)) }}{{ fail "kraft.initialControllerReplicas must be between 1 and controller.replicas" }}{{ end -}}
+{{- if not (has .Values.controller.podAntiAffinity (list "preferred" "required" "none")) }}{{ fail "controller.podAntiAffinity must be preferred, required, or none" }}{{ end -}}
+{{- if not (has .Values.broker.podAntiAffinity (list "preferred" "required" "none")) }}{{ fail "broker.podAntiAffinity must be preferred, required, or none" }}{{ end -}}
+{{- if and (lt (int .Values.controller.nodeIdBase) $brokerEnd) (lt (int .Values.broker.nodeIdBase) $controllerEnd) }}{{ fail "controller and broker node ID ranges overlap" }}{{ end -}}
+{{- if .Values.tls.enabled -}}
+  {{- if not (has .Values.tls.provider (list "certManager" "existingSecret")) }}{{ fail "tls.provider must be certManager or existingSecret" }}{{ end -}}
+  {{- if empty .Values.tls.passwordSecret.name }}{{ fail "tls.passwordSecret.name is required when TLS is enabled" }}{{ end -}}
+  {{- if and (eq .Values.tls.provider "certManager") (empty .Values.tls.certManager.issuerRef.name) }}{{ fail "tls.certManager.issuerRef.name is required" }}{{ end -}}
+  {{- if and (eq .Values.tls.provider "existingSecret") (or (empty .Values.tls.existingSecret.controllerSecretName) (empty .Values.tls.existingSecret.brokerSecretName)) }}{{ fail "both existing TLS Secret names are required" }}{{ end -}}
+{{- end -}}
+{{- if not (has .Values.tls.clientAuth (list "none" "required")) }}{{ fail "tls.clientAuth must be none or required" }}{{ end -}}
+{{- $reserved := list "process.roles" "node.id" "controller.quorum.bootstrap.servers" "controller.quorum.voters" "controller.listener.names" "listeners" "advertised.listeners" "listener.security.protocol.map" "inter.broker.listener.name" "log.dirs" "metadata.log.dir" -}}
+{{- range $key, $_ := .Values.kafkaConfig }}{{ if has $key $reserved }}{{ fail (printf "kafkaConfig cannot override chart-managed property %s" $key) }}{{ end }}{{ end -}}
+{{- range $key, $_ := .Values.controller.extraConfig }}{{ if has $key $reserved }}{{ fail (printf "controller.extraConfig cannot override chart-managed property %s" $key) }}{{ end }}{{ end -}}
+{{- range $key, $_ := .Values.broker.extraConfig }}{{ if has $key $reserved }}{{ fail (printf "broker.extraConfig cannot override chart-managed property %s" $key) }}{{ end }}{{ end -}}
+{{- range $key := list "default.replication.factor" "offsets.topic.replication.factor" "transaction.state.log.replication.factor" }}
+{{- if gt (int (index $.Values.kafkaConfig $key)) (int $.Values.broker.replicas) }}{{ fail (printf "%s cannot exceed broker.replicas" $key) }}{{ end -}}
+{{- end -}}
+{{- if gt (int (index .Values.kafkaConfig "min.insync.replicas")) (int (index .Values.kafkaConfig "default.replication.factor")) }}{{ fail "min.insync.replicas cannot exceed default.replication.factor" }}{{ end -}}
+{{- range $key := list "app.kubernetes.io/name" "app.kubernetes.io/instance" "app.kubernetes.io/component" }}
+{{- if hasKey $.Values.commonLabels $key }}{{ fail (printf "commonLabels cannot override reserved label %s" $key) }}{{ end -}}
+{{- if or (hasKey $.Values.controller.podLabels $key) (hasKey $.Values.broker.podLabels $key) }}{{ fail (printf "podLabels cannot override reserved label %s" $key) }}{{ end -}}
+{{- end -}}

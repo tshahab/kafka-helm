@@ -1,0 +1,38 @@
+# Replace placeholders and pin image.digest before production deployment.
+image:
+  # Multi-architecture digest for docker.io/apache/kafka:4.2.0; re-verify before use.
+  digest: "sha256:9516fb7634bad307d17c33b589fde9023003b0cb761374f500002b980a3149b9"
+kraft:
+  existingSecret: kafka-production-kraft-identity
+controller:
+  replicas: 3
+  heapOpts: "-Xms2g -Xmx2g"
+  resources:
+    requests: {cpu: "1", memory: 5Gi}
+    limits: {memory: 5Gi}
+  persistence:
+    enabled: true
+    size: 10Gi
+    storageClass: ""
+broker:
+  replicas: 3
+  heapOpts: "-Xms6g -Xmx6g"
+  resources:
+    requests: {cpu: "4", memory: 16Gi}
+    limits: {memory: 16Gi}
+  persistence:
+    enabled: true
+    size: 1Ti
+    storageClass: ""
+tls:
+  enabled: true
+  clientAuth: required
+  provider: certManager
+  passwordSecret:
+    name: kafka-pkcs12-password
+    key: password
+  certManager:
+    issuerRef:
+      name: internal-platform-ca
+      kind: ClusterIssuer
+      group: cert-manager.io

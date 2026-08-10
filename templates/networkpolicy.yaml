@@ -1,0 +1,46 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "kafka-kraft.fullname" . }}
+  labels:
+    {{- include "kafka-kraft.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "kafka-kraft.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "kafka-kraft.selectorLabels" . | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: {{ .Values.listeners.controller.port }}}
+        - {protocol: TCP, port: {{ .Values.listeners.interBroker.port }}}
+    {{- if .Values.networkPolicy.allowExternalClients }}
+    - ports:
+        - {protocol: TCP, port: {{ .Values.listeners.client.port }}}
+    {{- else }}
+    - from:
+        - podSelector: {}
+      ports:
+        - {protocol: TCP, port: {{ .Values.listeners.client.port }}}
+    {{- end }}
+    {{- with .Values.networkPolicy.extraIngress }}{{ toYaml . | nindent 4 }}{{- end }}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "kafka-kraft.selectorLabels" . | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: {{ .Values.listeners.controller.port }}}
+        - {protocol: TCP, port: {{ .Values.listeners.interBroker.port }}}
+        - {protocol: TCP, port: {{ .Values.listeners.client.port }}}
+    # Do not constrain DNS by pod/namespace selector: some distributions expose
+    # DNS through host-network or node-local endpoints that selectors cannot match.
+    - ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- with .Values.networkPolicy.extraEgress }}{{ toYaml . | nindent 4 }}{{- end }}
+{{- end }}
