@@ -1,5 +1,15 @@
-# Environment-specific values can contain immutable cluster identity and topology.
-values-*-uat.yaml
-values-*-prod.yaml
-values-*-production.yaml
+# macOS metadata
+.DS_Store
+**/.DS_Store
+
+# Editor temporary files
+*.swp
+*.swo
+*~
+
+# Helm packages and local render/test output
+*.tgz
+rendered*.yaml
+tmp/
+tests/output/
 
