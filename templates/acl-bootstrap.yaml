@@ -1,0 +1,96 @@
+{{- if and .Values.authorization.enabled .Values.authorization.aclBootstrap.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "kafka-kraft.boundedName" (printf "%s-acl-bootstrap" (include "kafka-kraft.fullname" .)) }}
+  labels:
+    app.kubernetes.io/name: kafka-acl-bootstrap
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+  annotations:
+    helm.sh/hook: {{ ternary "post-install,post-upgrade" "post-install" .Values.authorization.aclBootstrap.runOnUpgrade }}
+    helm.sh/hook-weight: "10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ .Values.authorization.aclBootstrap.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.authorization.aclBootstrap.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kafka-acl-bootstrap
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "kafka-kraft.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: acl-bootstrap
+          image: {{ include "kafka-kraft.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [/bin/bash, -ec]
+          args:
+            - |
+              set -euo pipefail
+              password="$(cat /opt/kafka-client/password)"
+              [[ "${password}" =~ ^[A-Za-z0-9._~!@#%^+=,:/-]{16,128}$ ]] || {
+                echo "Invalid PKCS12 password format" >&2
+                exit 1
+              }
+              umask 077
+              config=/tmp/admin.properties
+              printf 'security.protocol=SSL\nssl.truststore.type=PKCS12\nssl.truststore.location=/opt/kafka-client/truststore.p12\nssl.truststore.password=%s\nssl.keystore.type=PKCS12\nssl.keystore.location=/opt/kafka-client/keystore.p12\nssl.keystore.password=%s\nssl.key.password=%s\nssl.endpoint.identification.algorithm=https\n' \
+                "${password}" "${password}" "${password}" > "${config}"
+              bootstrap={{ include "kafka-kraft.bootstrapService" . }}.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}:{{ .Values.service.clientPort }}
+              ready=false
+              for attempt in $(seq 1 60); do
+                if /opt/kafka/bin/kafka-topics.sh --bootstrap-server "${bootstrap}" \
+                    --command-config "${config}" --list >/dev/null 2>&1; then
+                  ready=true
+                  break
+                fi
+                sleep 5
+              done
+              [[ "${ready}" == true ]] || { echo "Kafka did not become ready for ACL bootstrap" >&2; exit 1; }
+              {{- range .Values.authorization.rules }}
+              echo "Ensuring ACL {{ .name }}"
+              /opt/kafka/bin/kafka-acls.sh --bootstrap-server "${bootstrap}" \
+                --command-config "${config}" --add --force \
+                --allow-principal {{ printf "User:%s" .principal | quote }} \
+                --allow-host {{ .host | quote }} \
+                {{- range .operations }}
+                --operation {{ . | quote }} \
+                {{- end }}
+                {{- if eq .resourceType "cluster" }}
+                --cluster
+                {{- else }}
+                --{{ .resourceType }} {{ .resourceName | quote }} \
+                --resource-pattern-type {{ .patternType | quote }}
+                {{- end }}
+              {{- end }}
+              rm -f "${config}"
+          resources:
+            {{- toYaml .Values.authorization.aclBootstrap.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: runtime, mountPath: /tmp}
+            - {name: admin-client, mountPath: /opt/kafka-client, readOnly: true}
+      volumes:
+        - name: runtime
+          emptyDir: {}
+        - name: admin-client
+          secret:
+            secretName: {{ include "kafka-kraft.aclAdminSecretName" . }}
+            items:
+              - {key: keystore.p12, path: keystore.p12}
+              - {key: truststore.p12, path: truststore.p12}
+              - {key: {{ .Values.authorization.aclBootstrap.passwordKey }}, path: password}
+{{- end }}

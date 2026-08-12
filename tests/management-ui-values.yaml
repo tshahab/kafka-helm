@@ -1,0 +1,60 @@
+tls:
+  enabled: true
+  provider: helmSelfSigned
+  clientAuth: required
+  passwordSecret:
+    key: store-password
+  helmSelfSigned:
+    clientCertificates:
+      - name: kafka-admin
+        secretName: ""
+      - name: kafka-ui-readonly
+        secretName: ""
+
+authorization:
+  enabled: true
+  superUsers:
+    - kafka-admin
+  aclBootstrap:
+    enabled: true
+    adminPrincipal: kafka-admin
+  rules:
+    - name: ui-cluster-describe
+      principal: kafka-ui-readonly
+      resourceType: cluster
+      resourceName: ""
+      patternType: literal
+      operations: [Describe, DescribeConfigs]
+      host: "*"
+    - name: ui-topic-read
+      principal: kafka-ui-readonly
+      resourceType: topic
+      resourceName: test-
+      patternType: prefixed
+      operations: [Read, Describe]
+      host: "*"
+
+managementUi:
+  enabled: true
+  instances:
+    - name: readonly
+      readOnly: true
+      kafkaPrincipal: kafka-ui-readonly
+      kafkaClientSecretName: ""
+      webLoginSecret:
+        name: kafka-ui-readonly-web-login
+        usernameKey: username
+        passwordKey: password
+      service:
+        port: 8080
+        annotations: {}
+      route:
+        enabled: true
+        host: ""
+        annotations: {}
+        tls:
+          termination: edge
+          insecureEdgeTerminationPolicy: Redirect
+      resources:
+        requests: {cpu: 100m, memory: 256Mi}
+        limits: {cpu: 500m, memory: 512Mi}

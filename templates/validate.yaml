@@ -2,22 +2,101 @@
 {{- $brokerEnd := add (int .Values.broker.nodeIdBase) (int .Values.broker.replicas) -}}
 {{- if lt (int .Values.controller.replicas) 1 }}{{ fail "controller.replicas must be at least 1" }}{{ end -}}
 {{- if lt (int .Values.broker.replicas) 1 }}{{ fail "broker.replicas must be at least 1" }}{{ end -}}
-{{- if or (lt (int .Values.kraft.initialControllerReplicas) 1) (gt (int .Values.kraft.initialControllerReplicas) (int .Values.controller.replicas)) }}{{ fail "kraft.initialControllerReplicas must be between 1 and controller.replicas" }}{{ end -}}
+{{- if or (lt (len .Values.kraft.controllerDirectoryIds) 1) (gt (len .Values.kraft.controllerDirectoryIds) (int .Values.controller.replicas)) }}{{ fail "kraft.controllerDirectoryIds must contain between 1 and controller.replicas entries" }}{{ end -}}
+{{- if not (regexMatch "^[A-Za-z0-9_-]{22}$" .Values.kraft.clusterId) }}{{ fail "kraft.clusterId must be a 22-character Kafka UUID" }}{{ end -}}
+{{- $directoryIds := dict -}}
+{{- range .Values.kraft.controllerDirectoryIds -}}
+  {{- if not (regexMatch "^[A-Za-z0-9_-]{22}$" .) }}{{ fail "each kraft.controllerDirectoryIds entry must be a 22-character Kafka UUID" }}{{ end -}}
+  {{- if hasKey $directoryIds . }}{{ fail (printf "duplicate controller directory ID %s" .) }}{{ end -}}
+  {{- $_ := set $directoryIds . true -}}
+{{- end -}}
+{{- $readOnlyUiPrincipals := dict -}}
+{{- if .Values.managementUi.enabled -}}
+  {{- if not .Values.tls.enabled }}{{ fail "managementUi.enabled requires tls.enabled=true" }}{{ end -}}
+  {{- if ne .Values.tls.clientAuth "required" }}{{ fail "managementUi.enabled requires tls.clientAuth=required" }}{{ end -}}
+  {{- if not .Values.authorization.enabled }}{{ fail "managementUi.enabled requires authorization.enabled=true" }}{{ end -}}
+  {{- if lt (len .Values.managementUi.instances) 1 }}{{ fail "managementUi.enabled requires at least one instance" }}{{ end -}}
+  {{- $uiNames := dict -}}
+  {{- $uiPrincipals := dict -}}
+  {{- $uiWebSecrets := dict -}}
+  {{- $selfSignedClients := dict -}}
+  {{- $root := . -}}
+  {{- range .Values.tls.helmSelfSigned.clientCertificates }}{{- $_ := set $selfSignedClients .name true -}}{{- end -}}
+  {{- range .Values.managementUi.instances -}}
+    {{- if hasKey $uiNames .name }}{{ fail (printf "duplicate managementUi instance name %s" .name) }}{{ end -}}
+    {{- $_ := set $uiNames .name true -}}
+    {{- if hasKey $uiPrincipals .kafkaPrincipal }}{{ fail (printf "duplicate managementUi Kafka principal %s" .kafkaPrincipal) }}{{ end -}}
+    {{- $_ := set $uiPrincipals .kafkaPrincipal true -}}
+    {{- if .readOnly }}{{- $_ := set $readOnlyUiPrincipals .kafkaPrincipal true -}}{{- end -}}
+    {{- if has .kafkaPrincipal $root.Values.authorization.superUsers }}{{ fail (printf "managementUi principal %s must not be a Kafka superuser" .kafkaPrincipal) }}{{ end -}}
+    {{- if eq .kafkaPrincipal $root.Values.authorization.aclBootstrap.adminPrincipal }}{{ fail (printf "managementUi principal %s must not be the ACL bootstrap administrator" .kafkaPrincipal) }}{{ end -}}
+    {{- if eq .kafkaPrincipal "kafka-admin" }}{{ fail "managementUi must not use kafka-admin" }}{{ end -}}
+    {{- if and (empty .kafkaClientSecretName) (ne $root.Values.tls.provider "helmSelfSigned") }}{{ fail (printf "managementUi instance %s requires kafkaClientSecretName for non-helmSelfSigned TLS" .name) }}{{ end -}}
+    {{- if and (eq $root.Values.tls.provider "helmSelfSigned") (not (hasKey $selfSignedClients .kafkaPrincipal)) }}{{ fail (printf "managementUi principal %s must match a tls.helmSelfSigned.clientCertificates entry" .kafkaPrincipal) }}{{ end -}}
+    {{- if empty .webLoginSecret.name }}{{ fail (printf "managementUi instance %s requires webLoginSecret.name" .name) }}{{ end -}}
+    {{- if hasKey $uiWebSecrets .webLoginSecret.name }}{{ fail (printf "duplicate managementUi web login Secret %s" .webLoginSecret.name) }}{{ end -}}
+    {{- $_ := set $uiWebSecrets .webLoginSecret.name true -}}
+    {{- if and .route.enabled (not ($root.Capabilities.APIVersions.Has "route.openshift.io/v1")) }}{{ fail (printf "managementUi instance %s enables an OpenShift Route but route.openshift.io/v1 is unavailable" .name) }}{{ end -}}
+  {{- end -}}
+{{- end -}}
+{{- if hasKey $directoryIds .Values.kraft.clusterId }}{{ fail "kraft.clusterId must differ from every controller directory ID" }}{{ end -}}
 {{- if not (has .Values.controller.podAntiAffinity (list "preferred" "required" "none")) }}{{ fail "controller.podAntiAffinity must be preferred, required, or none" }}{{ end -}}
 {{- if not (has .Values.broker.podAntiAffinity (list "preferred" "required" "none")) }}{{ fail "broker.podAntiAffinity must be preferred, required, or none" }}{{ end -}}
 {{- if and (lt (int .Values.controller.nodeIdBase) $brokerEnd) (lt (int .Values.broker.nodeIdBase) $controllerEnd) }}{{ fail "controller and broker node ID ranges overlap" }}{{ end -}}
 {{- if .Values.tls.enabled -}}
-  {{- if not (has .Values.tls.provider (list "certManager" "existingSecret")) }}{{ fail "tls.provider must be certManager or existingSecret" }}{{ end -}}
-  {{- if empty .Values.tls.passwordSecret.name }}{{ fail "tls.passwordSecret.name is required when TLS is enabled" }}{{ end -}}
+  {{- if not (has .Values.tls.provider (list "certManager" "existingSecret" "helmSelfSigned")) }}{{ fail "tls.provider must be certManager, existingSecret, or helmSelfSigned" }}{{ end -}}
+  {{- if and (ne .Values.tls.provider "helmSelfSigned") (empty .Values.tls.passwordSecret.name) }}{{ fail "tls.passwordSecret.name is required for certManager and existingSecret TLS" }}{{ end -}}
   {{- if and (eq .Values.tls.provider "certManager") (empty .Values.tls.certManager.issuerRef.name) }}{{ fail "tls.certManager.issuerRef.name is required" }}{{ end -}}
   {{- if and (eq .Values.tls.provider "existingSecret") (or (empty .Values.tls.existingSecret.controllerSecretName) (empty .Values.tls.existingSecret.brokerSecretName)) }}{{ fail "both existing TLS Secret names are required" }}{{ end -}}
+  {{- if and (eq .Values.tls.provider "helmSelfSigned") (gt (int .Values.tls.helmSelfSigned.certificateValidityDays) (int .Values.tls.helmSelfSigned.caValidityDays)) }}{{ fail "tls.helmSelfSigned.certificateValidityDays cannot exceed caValidityDays" }}{{ end -}}
+  {{- if and (eq .Values.tls.provider "helmSelfSigned") (not (regexMatch "^[A-Za-z0-9._-]+$" .Values.tls.passwordSecret.key)) }}{{ fail "tls.passwordSecret.key contains characters unsupported by the self-signed Secret generator" }}{{ end -}}
 {{- end -}}
 {{- if not (has .Values.tls.clientAuth (list "none" "required")) }}{{ fail "tls.clientAuth must be none or required" }}{{ end -}}
+{{- if and (ne .Values.tls.provider "helmSelfSigned") (gt (len .Values.tls.helmSelfSigned.clientCertificates) 0) }}{{ fail "tls.helmSelfSigned.clientCertificates requires tls.provider=helmSelfSigned" }}{{ end -}}
+{{- $clientNames := dict -}}
+{{- $clientSecrets := dict -}}
+{{- range .Values.tls.helmSelfSigned.clientCertificates -}}
+  {{- if hasKey $clientNames .name }}{{ fail (printf "duplicate helmSelfSigned client certificate name %s" .name) }}{{ end -}}
+  {{- $_ := set $clientNames .name true -}}
+  {{- $clientSecret := include "kafka-kraft.selfSignedClientSecretName" (dict "root" $ "name" .name "secretName" .secretName) -}}
+  {{- if hasKey $clientSecrets $clientSecret }}{{ fail (printf "duplicate helmSelfSigned client Secret name %s" $clientSecret) }}{{ end -}}
+  {{- $_ := set $clientSecrets $clientSecret true -}}
+{{- end -}}
+{{- if .Values.authorization.enabled -}}
+  {{- if not .Values.tls.enabled }}{{ fail "authorization.enabled requires tls.enabled=true" }}{{ end -}}
+  {{- if ne .Values.tls.clientAuth "required" }}{{ fail "authorization.enabled requires tls.clientAuth=required so clients have distinct principals" }}{{ end -}}
+  {{- if .Values.authorization.aclBootstrap.enabled -}}
+    {{- if empty .Values.authorization.aclBootstrap.adminPrincipal }}{{ fail "authorization.aclBootstrap.adminPrincipal is required" }}{{ end -}}
+    {{- if not (has .Values.authorization.aclBootstrap.adminPrincipal .Values.authorization.superUsers) }}{{ fail "authorization ACL bootstrap principal must be listed in authorization.superUsers" }}{{ end -}}
+    {{- $_ := include "kafka-kraft.aclAdminSecretName" . -}}
+  {{- end -}}
+  {{- if and (gt (len .Values.authorization.rules) 0) (not .Values.authorization.aclBootstrap.enabled) }}{{ fail "authorization.rules requires authorization.aclBootstrap.enabled=true" }}{{ end -}}
+  {{- $ruleNames := dict -}}
+  {{- range .Values.authorization.rules -}}
+    {{- $rule := . -}}
+    {{- if hasKey $ruleNames .name }}{{ fail (printf "duplicate authorization rule name %s" .name) }}{{ end -}}
+    {{- $_ := set $ruleNames .name true -}}
+    {{- if and (eq .resourceType "cluster") (ne .resourceName "") }}{{ fail (printf "authorization rule %s cluster resourceName must be empty" .name) }}{{ end -}}
+    {{- if and (ne .resourceType "cluster") (empty .resourceName) }}{{ fail (printf "authorization rule %s requires resourceName" .name) }}{{ end -}}
+    {{- if hasKey $readOnlyUiPrincipals .principal -}}
+      {{- range .operations -}}
+        {{- if has . (list "Write" "Create" "Delete" "Alter" "ClusterAction" "AlterConfigs" "IdempotentWrite" "CreateTokens" "All") }}{{ fail (printf "read-only managementUi principal %s cannot receive mutating ACL operation %s" $rule.principal .) }}{{ end -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
 {{- if and .Values.volumePermissions.enabled (not (or .Values.controller.persistence.enabled .Values.broker.persistence.enabled)) }}{{ fail "volumePermissions.enabled requires controller or broker persistence" }}{{ end -}}
 {{- $reserved := list "process.roles" "node.id" "controller.quorum.bootstrap.servers" "controller.quorum.voters" "controller.listener.names" "listeners" "advertised.listeners" "listener.security.protocol.map" "inter.broker.listener.name" "log.dirs" "metadata.log.dir" -}}
-{{- range $key, $_ := .Values.kafkaConfig }}{{ if has $key $reserved }}{{ fail (printf "kafkaConfig cannot override chart-managed property %s" $key) }}{{ end }}{{ end -}}
-{{- range $key, $_ := .Values.controller.extraConfig }}{{ if has $key $reserved }}{{ fail (printf "controller.extraConfig cannot override chart-managed property %s" $key) }}{{ end }}{{ end -}}
-{{- range $key, $_ := .Values.broker.extraConfig }}{{ if has $key $reserved }}{{ fail (printf "broker.extraConfig cannot override chart-managed property %s" $key) }}{{ end }}{{ end -}}
+{{- $securityPrefixes := list "authorizer." "allow.everyone." "ssl." "sasl." "listener.name." "security." -}}
+{{- range $sourceName, $source := dict "kafkaConfig" .Values.kafkaConfig "controller.extraConfig" .Values.controller.extraConfig "broker.extraConfig" .Values.broker.extraConfig -}}
+  {{- range $key, $_ := $source -}}
+    {{- if has $key $reserved }}{{ fail (printf "%s cannot override chart-managed property %s" $sourceName $key) }}{{ end -}}
+    {{- if or (eq $key "super.users") (eq $key "principal.builder.class") -}}
+      {{- fail (printf "%s cannot override chart-managed security property %s" $sourceName $key) -}}
+    {{- end -}}
+    {{- range $prefix := $securityPrefixes }}{{- if hasPrefix $prefix $key }}{{ fail (printf "%s cannot override chart-managed security property %s" $sourceName $key) }}{{ end -}}{{- end -}}
+  {{- end -}}
+{{- end -}}
 {{- range $key := list "default.replication.factor" "offsets.topic.replication.factor" "transaction.state.log.replication.factor" }}
 {{- if gt (int (index $.Values.kafkaConfig $key)) (int $.Values.broker.replicas) }}{{ fail (printf "%s cannot exceed broker.replicas" $key) }}{{ end -}}
 {{- end -}}

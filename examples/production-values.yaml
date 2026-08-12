@@ -3,7 +3,11 @@ image:
   # Multi-architecture digest for docker.io/apache/kafka:4.2.0; re-verify before use.
   digest: "sha256:9516fb7634bad307d17c33b589fde9023003b0cb761374f500002b980a3149b9"
 kraft:
-  existingSecret: kafka-production-kraft-identity
+  clusterId: "<generate-with-kafka-storage-random-uuid>"
+  controllerDirectoryIds:
+    - "<controller-0-directory-id>"
+    - "<controller-1-directory-id>"
+    - "<controller-2-directory-id>"
 controller:
   replicas: 3
   heapOpts: "-Xms2g -Xmx2g"

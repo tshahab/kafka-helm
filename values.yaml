@@ -14,17 +14,14 @@ image:
   pullSecrets: []
 
 kraft:
-  # Existing Secret contract:
-  #   cluster-id
-  #   controller-0-directory-id ... controller-N-directory-id
-  # Generate values with: docker run --rm apache/kafka:4.2.0 /opt/kafka/bin/kafka-storage.sh random-uuid
-  existingSecret: kafka-kraft-identity
-  clusterIdKey: cluster-id
-  controllerDirectoryIdKeyPrefix: controller-
-  controllerDirectoryIdKeySuffix: -directory-id
-  # Immutable after bootstrap. New controllers above this ordinal are formatted
-  # with --no-initial-controllers and must be added with kafka-metadata-quorum.sh.
-  initialControllerReplicas: 3
+  # Non-secret, immutable KRaft storage identities. Generate each value with:
+  # docker run --rm apache/kafka:4.2.0 /opt/kafka/bin/kafka-storage.sh random-uuid
+  # Empty defaults intentionally make installation fail until an environment
+  # supplies stable values.
+  clusterId: ""
+  controllerDirectoryIds: []
+  # The array length is the immutable original quorum size. Controllers above
+  # this ordinal use --no-initial-controllers and must be added dynamically.
 
 listeners:
   controller:
@@ -99,7 +96,7 @@ tls:
   enabled: false
   # none or required. Applies only to the client listener; internal TLS is always mutual.
   clientAuth: none
-  # certManager or existingSecret
+  # certManager, existingSecret, or helmSelfSigned
   provider: certManager
   passwordSecret:
     name: ""
@@ -121,6 +118,96 @@ tls:
     # Each Secret must contain keystore.p12 and truststore.p12.
     controllerSecretName: ""
     brokerSecretName: ""
+  helmSelfSigned:
+    # One retained Secret atomically stores the CA, role keystores, truststore,
+    # and generated password. Leave empty to derive it from the release name.
+    secretName: ""
+    caValidityDays: 3650
+    certificateValidityDays: 825
+    keySize: 3072
+    activeDeadlineSeconds: 300
+    backoffLimit: 1
+    serviceAccount:
+      create: true
+      name: ""
+      annotations: {}
+    # Optional mTLS client identities. Each identity receives a separate retained
+    # Secret containing ca.crt, keystore.p12, truststore.p12, and password.
+    # Names become Kafka principals through authorization.principalMappingRules.
+    clientCertificates: []
+    # - name: kafka-admin
+    #   secretName: ""
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {cpu: 500m, memory: 256Mi}
+
+# Native Kafka KRaft authorization. Disabled by default. When enabled, TLS
+# client authentication is required and unmatched resources are denied.
+authorization:
+  enabled: false
+  allowEveryoneIfNoAclFound: false
+  principalMappingRules: "RULE:^CN=([^,]+).*$/$1/,DEFAULT"
+  # Additional client principals with unrestricted access. Internal broker and
+  # controller principals are derived automatically and always included.
+  superUsers: []
+  aclBootstrap:
+    enabled: false
+    runOnUpgrade: true
+    adminPrincipal: ""
+    # Required for certManager/existingSecret. For helmSelfSigned, leave empty
+    # to derive the Secret from the matching clientCertificates entry.
+    adminSecretName: ""
+    passwordKey: password
+    activeDeadlineSeconds: 300
+    backoffLimit: 3
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {cpu: 500m, memory: 256Mi}
+  # Add-only desired ACL bindings. Removing a rule from values does not delete
+  # the stored ACL; use kafka-acls.sh --remove during a controlled change.
+  rules: []
+  # - name: orders-producer
+  #   principal: orders-app
+  #   resourceType: topic
+  #   resourceName: orders
+  #   patternType: literal
+  #   operations: [Write, Describe, Create]
+  #   host: "*"
+
+# Optional Kafbat UI instances. Kafbat local LOGIN_FORM supports one local user
+# per instance and cannot combine that login with Kafbat RBAC. Use separate
+# instances and dedicated Kafka mTLS principals for different access profiles.
+managementUi:
+  enabled: false
+  image:
+    registry: ghcr.io
+    repository: kafbat/kafka-ui
+    tag: "v1.5.0"
+    digest: ""
+    pullPolicy: IfNotPresent
+    pullSecrets: []
+  instances: []
+  # - name: readonly
+  #   kafkaPrincipal: kafka-ui-readonly
+  #   kafkaClientSecretName: ""
+  #   readOnly: true
+  #   webLoginSecret:
+  #     name: kafka-ui-readonly-web-login
+  #     usernameKey: username
+  #     passwordKey: password
+  #   service:
+  #     annotations: {}
+  #     port: 8080
+  #   route:
+  #     enabled: false
+  #     host: ""
+  #     annotations: {}
+  #     tls:
+  #       termination: edge
+  #       insecureEdgeTerminationPolicy: Redirect
+  #   resources:
+  #     requests: {cpu: 100m, memory: 256Mi}
+  #     limits: {cpu: 500m, memory: 768Mi}
 
 kafkaConfig:
   num.partitions: "3"

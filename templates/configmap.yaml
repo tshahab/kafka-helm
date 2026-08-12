@@ -24,6 +24,12 @@ data:
     listener.name.{{ lower .Values.listeners.controller.name }}.ssl.client.auth=required
     ssl.endpoint.identification.algorithm=https
     {{- end }}
+    {{- if .Values.authorization.enabled }}
+    authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer
+    allow.everyone.if.no.acl.found={{ .Values.authorization.allowEveryoneIfNoAclFound }}
+    ssl.principal.mapping.rules={{ .Values.authorization.principalMappingRules }}
+    super.users=User:{{ include "kafka-kraft.internalControllerPrincipal" . }};User:{{ include "kafka-kraft.internalBrokerPrincipal" . }}{{- range .Values.authorization.superUsers }};User:{{ . }}{{- end }}
+    {{- end }}
     {{- range $key, $value := .Values.controller.extraConfig }}
     {{ $key }}={{ $value }}
     {{- end }}
@@ -49,6 +55,12 @@ data:
     listener.name.{{ lower .Values.listeners.interBroker.name }}.ssl.client.auth=required
     listener.name.{{ lower .Values.listeners.client.name }}.ssl.client.auth={{ .Values.tls.clientAuth }}
     ssl.endpoint.identification.algorithm=https
+    {{- end }}
+    {{- if .Values.authorization.enabled }}
+    authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer
+    allow.everyone.if.no.acl.found={{ .Values.authorization.allowEveryoneIfNoAclFound }}
+    ssl.principal.mapping.rules={{ .Values.authorization.principalMappingRules }}
+    super.users=User:{{ include "kafka-kraft.internalControllerPrincipal" . }};User:{{ include "kafka-kraft.internalBrokerPrincipal" . }}{{- range .Values.authorization.superUsers }};User:{{ . }}{{- end }}
     {{- end }}
     {{- range $key, $value := .Values.broker.extraConfig }}
     {{ $key }}={{ $value }}
@@ -94,7 +106,16 @@ data:
     chmod 0600 /tmp/server.properties
     {{- end }}
 
-    cluster_id="$(cat "/opt/kafka-secrets/identity/{{ .Values.kraft.clusterIdKey }}")"
+    cluster_id={{ .Values.kraft.clusterId | quote }}
+    initial_directory_ids=(
+      {{- range .Values.kraft.controllerDirectoryIds }}
+      {{ . | quote }}
+      {{- end }}
+    )
+    if (( ${#initial_directory_ids[@]} != INITIAL_CONTROLLER_REPLICAS )); then
+      echo "INITIAL_CONTROLLER_DIRECTORY_IDS count does not match INITIAL_CONTROLLER_REPLICAS" >&2
+      exit 1
+    fi
     if [[ "${role}" == "controller" ]]; then
       meta_file="${data_base}/metadata/meta.properties"
     else
@@ -108,7 +129,7 @@ data:
         exit 1
       fi
       if [[ "${role}" == "controller" ]] && (( ordinal < INITIAL_CONTROLLER_REPLICAS )); then
-        expected_directory_id="$(cat "/opt/kafka-secrets/identity/{{ .Values.kraft.controllerDirectoryIdKeyPrefix }}${ordinal}{{ .Values.kraft.controllerDirectoryIdKeySuffix }}")"
+        expected_directory_id="${initial_directory_ids[ordinal]}"
         actual_directory_id="$(awk -F= '$1=="directory.id" {print $2}' "${meta_file}")"
         if [[ "${actual_directory_id}" != "${expected_directory_id}" ]]; then
           echo "Existing controller directory identity mismatch; refusing to start" >&2
@@ -125,7 +146,7 @@ data:
         format_args+=(--no-initial-controllers)
       else
       for ((i=0; i<INITIAL_CONTROLLER_REPLICAS; i++)); do
-        directory_id="$(cat "/opt/kafka-secrets/identity/{{ .Values.kraft.controllerDirectoryIdKeyPrefix }}${i}{{ .Values.kraft.controllerDirectoryIdKeySuffix }}")"
+        directory_id="${initial_directory_ids[i]}"
         entry="$((CONTROLLER_NODE_ID_BASE + i))@{{ include "kafka-kraft.fullname" . }}-controller-${i}.{{ include "kafka-kraft.controllerHeadless" . }}.${POD_NAMESPACE}.svc.${CLUSTER_DOMAIN}:{{ .Values.listeners.controller.port }}:${directory_id}"
         [[ -n "${initial_controllers}" ]] && initial_controllers+=","
         initial_controllers+="${entry}"

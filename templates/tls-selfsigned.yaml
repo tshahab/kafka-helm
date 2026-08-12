@@ -1,0 +1,251 @@
+{{- if and .Values.tls.enabled (eq .Values.tls.provider "helmSelfSigned") }}
+{{- $fullname := include "kafka-kraft.fullname" . -}}
+{{- $secretName := include "kafka-kraft.controllerTlsSecret" . -}}
+{{- $saName := include "kafka-kraft.tlsBootstrapServiceAccountName" . -}}
+{{- if .Values.tls.helmSelfSigned.serviceAccount.create }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $saName }}
+  labels:
+    app.kubernetes.io/name: kafka-tls-bootstrap
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-40"
+    helm.sh/resource-policy: keep
+    {{- with .Values.tls.helmSelfSigned.serviceAccount.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+automountServiceAccountToken: true
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kafka-kraft.boundedName" (printf "%s-tls-bootstrap" $fullname) }}
+  labels:
+    app.kubernetes.io/name: kafka-tls-bootstrap
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-40"
+    helm.sh/resource-policy: keep
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kafka-kraft.boundedName" (printf "%s-tls-bootstrap" $fullname) }}
+  labels:
+    app.kubernetes.io/name: kafka-tls-bootstrap
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-40"
+    helm.sh/resource-policy: keep
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "kafka-kraft.boundedName" (printf "%s-tls-bootstrap" $fullname) }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $saName }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "kafka-kraft.boundedName" (printf "%s-tls-bootstrap" $fullname) }}
+  labels:
+    # Deliberately does not match the Kafka NetworkPolicy pod selector. During
+    # upgrades the hook must reach the Kubernetes API on TCP 443.
+    app.kubernetes.io/name: kafka-tls-bootstrap
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ .Values.tls.helmSelfSigned.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.tls.helmSelfSigned.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kafka-tls-bootstrap
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $saName }}
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: tls-bootstrap
+          image: {{ include "kafka-kraft.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [/bin/bash, -ec]
+          args:
+            - |
+              set -euo pipefail
+              api_host="kubernetes.default.svc"
+              api_path="/api/v1/namespaces/${POD_NAMESPACE}/secrets"
+              token="$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)"
+              api_ca=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+              cd /work
+              base_exists=false
+
+              api_request() {
+                local method="$1" path="$2" body="${3:-}" length
+                length="${#body}"
+                {
+                  printf '%s %s HTTP/1.1\r\n' "${method}" "${path}"
+                  printf 'Host: %s\r\n' "${api_host}"
+                  printf 'Authorization: Bearer %s\r\n' "${token}"
+                  printf 'Accept: application/json\r\nConnection: close\r\n'
+                  if [[ -n "${body}" ]]; then
+                    printf 'Content-Type: application/json\r\nContent-Length: %s\r\n' "${length}"
+                  fi
+                  printf '\r\n%s' "${body}"
+                } | openssl s_client -quiet -connect "${api_host}:443" \
+                      -servername "${api_host}" -CAfile "${api_ca}" 2>/dev/null
+              }
+
+              response="$(api_request GET "${api_path}/${TLS_SECRET_NAME}")"
+              status="$(printf '%s\n' "${response}" | head -n 1)"
+              if [[ "${status}" == *" 200 "* ]]; then
+                base_exists=true
+                echo "TLS Secret ${TLS_SECRET_NAME} already exists; preserving server material"
+                compact="$(printf '%s' "${response}" | tr -d '\r\n ')"
+                extract_data() {
+                  local key="$1" encoded
+                  encoded="$(printf '%s' "${compact}" | grep -o "\"${key}\":\"[^\"]*\"" | head -n 1 | cut -d '"' -f 4)"
+                  [[ -n "${encoded}" ]] || { echo "Missing ${key} in ${TLS_SECRET_NAME}" >&2; exit 1; }
+                  printf '%s' "${encoded}" | base64 -d
+                }
+                extract_data 'ca.crt' > ca.crt
+                extract_data 'ca.key' > ca.key
+                extract_data 'truststore.p12' > truststore.p12
+                extract_data "${PASSWORD_KEY}" > password
+                password="$(cat password)"
+              elif [[ "${status}" == *" 404 "* ]]; then
+                password="$(openssl rand -hex 24)"
+                printf '%s' "${password}" > password
+
+                openssl req -x509 -newkey "rsa:${KEY_SIZE}" -sha256 -nodes \
+                  -days "${CA_VALIDITY_DAYS}" -subj "/CN=${TLS_SECRET_NAME} CA" \
+                  -keyout ca.key -out ca.crt
+              else
+                echo "Cannot check TLS Secret ${TLS_SECRET_NAME}: ${status}" >&2
+                exit 1
+              fi
+
+              create_leaf() {
+                local role="$1" sans="$2"
+                openssl req -new -newkey "rsa:${KEY_SIZE}" -sha256 -nodes \
+                  -subj "/CN=${role}.${POD_NAMESPACE}.svc.${CLUSTER_DOMAIN}" \
+                  -addext "subjectAltName=${sans}" \
+                  -keyout "${role}.key" -out "${role}.csr"
+                openssl x509 -req -sha256 -days "${CERT_VALIDITY_DAYS}" \
+                  -in "${role}.csr" -CA ca.crt -CAkey ca.key -CAcreateserial \
+                  -copy_extensions copy -out "${role}.crt"
+                openssl verify -CAfile ca.crt "${role}.crt"
+                openssl pkcs12 -export -name kafka -inkey "${role}.key" \
+                  -in "${role}.crt" -certfile ca.crt \
+                  -out "${role}-keystore.p12" -passout "pass:${password}"
+              }
+
+              b64() { base64 "$1" | tr -d '\n'; }
+              if [[ "${base_exists}" == false ]]; then
+                create_leaf controller "${CONTROLLER_SANS}"
+                create_leaf broker "${BROKER_SANS}"
+                keytool -importcert -noprompt -alias kafka-ca -file ca.crt \
+                  -keystore truststore.p12 -storetype PKCS12 -storepass "${password}"
+
+                payload="$(printf '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"%s","namespace":"%s","labels":{"app.kubernetes.io/managed-by":"Helm","app.kubernetes.io/instance":"%s"},"annotations":{"helm.sh/resource-policy":"keep"}},"type":"Opaque","data":{"ca.crt":"%s","ca.key":"%s","controller-keystore.p12":"%s","broker-keystore.p12":"%s","truststore.p12":"%s","%s":"%s"}}' \
+                  "${TLS_SECRET_NAME}" "${POD_NAMESPACE}" "${HELM_RELEASE}" \
+                  "$(b64 ca.crt)" "$(b64 ca.key)" "$(b64 controller-keystore.p12)" \
+                  "$(b64 broker-keystore.p12)" "$(b64 truststore.p12)" \
+                  "${PASSWORD_KEY}" "$(b64 password)")"
+                response="$(api_request POST "${api_path}" "${payload}")"
+                status="$(printf '%s\n' "${response}" | head -n 1)"
+                [[ "${status}" == *" 201 "* ]] || {
+                  echo "Failed to create TLS Secret ${TLS_SECRET_NAME}: ${status}" >&2
+                  exit 1
+                }
+                echo "Created retained TLS Secret ${TLS_SECRET_NAME}"
+              fi
+
+              create_client() {
+                local principal="$1" secret_name="$2" response status payload
+                response="$(api_request GET "${api_path}/${secret_name}")"
+                status="$(printf '%s\n' "${response}" | head -n 1)"
+                if [[ "${status}" == *" 200 "* ]]; then
+                  echo "Client TLS Secret ${secret_name} already exists; preserving it"
+                  return
+                fi
+                [[ "${status}" == *" 404 "* ]] || {
+                  echo "Cannot check client TLS Secret ${secret_name}: ${status}" >&2
+                  exit 1
+                }
+                openssl req -new -newkey "rsa:${KEY_SIZE}" -sha256 -nodes \
+                  -subj "/CN=${principal}" -addext "extendedKeyUsage=clientAuth" \
+                  -keyout client.key -out client.csr
+                openssl x509 -req -sha256 -days "${CERT_VALIDITY_DAYS}" \
+                  -in client.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
+                  -copy_extensions copy -out client.crt
+                openssl verify -CAfile ca.crt client.crt
+                openssl pkcs12 -export -name kafka -inkey client.key -in client.crt \
+                  -certfile ca.crt -out client-keystore.p12 -passout "pass:${password}"
+                payload="$(printf '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"%s","namespace":"%s","labels":{"app.kubernetes.io/managed-by":"Helm","app.kubernetes.io/instance":"%s","app.kubernetes.io/component":"kafka-client-identity"},"annotations":{"helm.sh/resource-policy":"keep","kafka.apache.org/principal":"%s"}},"type":"Opaque","data":{"ca.crt":"%s","keystore.p12":"%s","truststore.p12":"%s","%s":"%s"}}' \
+                  "${secret_name}" "${POD_NAMESPACE}" "${HELM_RELEASE}" "${principal}" \
+                  "$(b64 ca.crt)" "$(b64 client-keystore.p12)" "$(b64 truststore.p12)" \
+                  "${PASSWORD_KEY}" "$(b64 password)")"
+                response="$(api_request POST "${api_path}" "${payload}")"
+                status="$(printf '%s\n' "${response}" | head -n 1)"
+                [[ "${status}" == *" 201 "* ]] || {
+                  echo "Failed to create client TLS Secret ${secret_name}: ${status}" >&2
+                  exit 1
+                }
+                echo "Created retained client TLS Secret ${secret_name} for ${principal}"
+              }
+              {{- range .Values.tls.helmSelfSigned.clientCertificates }}
+              create_client {{ .name | quote }} {{ include "kafka-kraft.selfSignedClientSecretName" (dict "root" $ "name" .name "secretName" .secretName) | quote }}
+              {{- end }}
+          env:
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: HELM_RELEASE, value: {{ .Release.Name | quote }}}
+            - {name: TLS_SECRET_NAME, value: {{ $secretName | quote }}}
+            - {name: PASSWORD_KEY, value: {{ .Values.tls.passwordSecret.key | quote }}}
+            - {name: KEY_SIZE, value: {{ .Values.tls.helmSelfSigned.keySize | quote }}}
+            - {name: CA_VALIDITY_DAYS, value: {{ .Values.tls.helmSelfSigned.caValidityDays | quote }}}
+            - {name: CERT_VALIDITY_DAYS, value: {{ .Values.tls.helmSelfSigned.certificateValidityDays | quote }}}
+            - {name: CLUSTER_DOMAIN, value: {{ .Values.clusterDomain | quote }}}
+            - name: CONTROLLER_SANS
+              value: {{ printf "DNS:%s,DNS:%s.%s,DNS:%s.%s.svc,DNS:%s.%s.svc.%s,DNS:*.%s.%s.svc,DNS:*.%s.%s.svc.%s" (include "kafka-kraft.controllerHeadless" .) (include "kafka-kraft.controllerHeadless" .) .Release.Namespace (include "kafka-kraft.controllerHeadless" .) .Release.Namespace (include "kafka-kraft.controllerHeadless" .) .Release.Namespace .Values.clusterDomain (include "kafka-kraft.controllerHeadless" .) .Release.Namespace (include "kafka-kraft.controllerHeadless" .) .Release.Namespace .Values.clusterDomain | quote }}
+            - name: BROKER_SANS
+              value: {{ printf "DNS:%s,DNS:%s.%s,DNS:%s.%s.svc,DNS:%s.%s.svc.%s,DNS:*.%s.%s.svc,DNS:*.%s.%s.svc.%s,DNS:%s,DNS:%s.%s,DNS:%s.%s.svc,DNS:%s.%s.svc.%s" (include "kafka-kraft.brokerHeadless" .) (include "kafka-kraft.brokerHeadless" .) .Release.Namespace (include "kafka-kraft.brokerHeadless" .) .Release.Namespace (include "kafka-kraft.brokerHeadless" .) .Release.Namespace .Values.clusterDomain (include "kafka-kraft.brokerHeadless" .) .Release.Namespace (include "kafka-kraft.brokerHeadless" .) .Release.Namespace .Values.clusterDomain (include "kafka-kraft.bootstrapService" .) (include "kafka-kraft.bootstrapService" .) .Release.Namespace (include "kafka-kraft.bootstrapService" .) .Release.Namespace (include "kafka-kraft.bootstrapService" .) .Release.Namespace .Values.clusterDomain | quote }}
+          resources:
+            {{- toYaml .Values.tls.helmSelfSigned.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: work, mountPath: /work}
+      volumes:
+        - name: work
+          emptyDir: {}
+{{- end }}

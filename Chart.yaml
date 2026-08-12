@@ -1,8 +1,8 @@
 apiVersion: v2
 name: kafka-kraft
-description: A production-oriented Helm chart for Apache Kafka in KRaft mode using the official Apache Kafka image
+description: A production-oriented KRaft Helm chart using official Apache Kafka images with optional Kafbat UI
 type: application
-version: 0.2.0
+version: 0.5.0
 appVersion: "4.2.0"
 kubeVersion: ">=1.27.0-0"
 home: https://kafka.apache.org/
@@ -22,3 +22,5 @@ annotations:
   artifacthub.io/images: |
     - name: kafka
       image: docker.io/apache/kafka:4.2.0
+    - name: kafbat-ui-optional
+      image: ghcr.io/kafbat/kafka-ui:v1.5.0

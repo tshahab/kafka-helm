@@ -20,13 +20,14 @@
     },
     "kraft": {
       "type": "object", "additionalProperties": false,
-      "required": ["existingSecret", "clusterIdKey", "controllerDirectoryIdKeyPrefix", "controllerDirectoryIdKeySuffix", "initialControllerReplicas"],
+      "required": ["clusterId", "controllerDirectoryIds"],
       "properties": {
-        "existingSecret": {"type": "string", "minLength": 1},
-        "clusterIdKey": {"type": "string", "minLength": 1},
-        "controllerDirectoryIdKeyPrefix": {"type": "string"},
-        "controllerDirectoryIdKeySuffix": {"type": "string"},
-        "initialControllerReplicas": {"type": "integer", "minimum": 1}
+        "clusterId": {"type": "string", "pattern": "^[A-Za-z0-9_-]{22}$"},
+        "controllerDirectoryIds": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]{22}$"},
+          "uniqueItems": true
+        }
       }
     },
     "listeners": {
@@ -51,14 +52,147 @@
     "broker": {"$ref": "#/definitions/role"},
     "tls": {
       "type": "object", "additionalProperties": false,
-      "required": ["enabled", "clientAuth", "provider", "passwordSecret", "certManager", "existingSecret"],
+      "required": ["enabled", "clientAuth", "provider", "passwordSecret", "certManager", "existingSecret", "helmSelfSigned"],
       "properties": {
         "enabled": {"type": "boolean"},
         "clientAuth": {"enum": ["none", "required"]},
-        "provider": {"enum": ["certManager", "existingSecret"]},
+        "provider": {"enum": ["certManager", "existingSecret", "helmSelfSigned"]},
         "passwordSecret": {"$ref": "#/definitions/secretKeyRef"},
         "certManager": {"type": "object"},
-        "existingSecret": {"type": "object"}
+        "existingSecret": {"type": "object"},
+        "helmSelfSigned": {
+          "type": "object", "additionalProperties": false,
+          "required": ["secretName", "caValidityDays", "certificateValidityDays", "keySize", "activeDeadlineSeconds", "backoffLimit", "serviceAccount", "clientCertificates", "resources"],
+          "properties": {
+            "secretName": {"type": "string"},
+            "caValidityDays": {"type": "integer", "minimum": 1},
+            "certificateValidityDays": {"type": "integer", "minimum": 1},
+            "keySize": {"type": "integer", "minimum": 2048},
+            "activeDeadlineSeconds": {"type": "integer", "minimum": 30},
+            "backoffLimit": {"type": "integer", "minimum": 0},
+            "serviceAccount": {
+              "type": "object", "additionalProperties": false,
+              "required": ["create", "name", "annotations"],
+              "properties": {"create": {"type": "boolean"}, "name": {"type": "string"}, "annotations": {"$ref": "#/definitions/stringMap"}}
+            },
+            "clientCertificates": {
+              "type": "array",
+              "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["name", "secretName"],
+                "properties": {
+                  "name": {"$ref": "#/definitions/principalName"},
+                  "secretName": {"type": "string", "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"}
+                }
+              }
+            },
+            "resources": {"type": "object"}
+          }
+        }
+      }
+    },
+    "authorization": {
+      "type": "object", "additionalProperties": false,
+      "required": ["enabled", "allowEveryoneIfNoAclFound", "principalMappingRules", "superUsers", "aclBootstrap", "rules"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "allowEveryoneIfNoAclFound": {"type": "boolean"},
+        "principalMappingRules": {"type": "string", "pattern": "^[^\\r\\n]+$"},
+        "superUsers": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/definitions/principalName"}},
+        "aclBootstrap": {
+          "type": "object", "additionalProperties": false,
+          "required": ["enabled", "runOnUpgrade", "adminPrincipal", "adminSecretName", "passwordKey", "activeDeadlineSeconds", "backoffLimit", "resources"],
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "runOnUpgrade": {"type": "boolean"},
+            "adminPrincipal": {"type": "string", "pattern": "^$|^[a-z0-9][a-z0-9._-]{0,62}$"},
+            "adminSecretName": {"type": "string", "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"},
+            "passwordKey": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$"},
+            "activeDeadlineSeconds": {"type": "integer", "minimum": 30},
+            "backoffLimit": {"type": "integer", "minimum": 0},
+            "resources": {"type": "object"}
+          }
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["name", "principal", "resourceType", "resourceName", "patternType", "operations", "host"],
+            "properties": {
+              "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"},
+              "principal": {"$ref": "#/definitions/principalName"},
+              "resourceType": {"enum": ["topic", "group", "transactional-id", "cluster"]},
+              "resourceName": {"type": "string", "maxLength": 249, "pattern": "^$|^[A-Za-z0-9._-]+$"},
+              "patternType": {"enum": ["literal", "prefixed"]},
+              "operations": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["Read", "Write", "Create", "Delete", "Alter", "Describe", "ClusterAction", "DescribeConfigs", "AlterConfigs", "IdempotentWrite", "CreateTokens", "DescribeTokens", "All"]}},
+              "host": {"type": "string", "pattern": "^\\*$|^[A-Fa-f0-9:.]+$"}
+            }
+          }
+        }
+      }
+    },
+    "managementUi": {
+      "type": "object", "additionalProperties": false,
+      "required": ["enabled", "image", "instances"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "image": {
+          "type": "object", "additionalProperties": false,
+          "required": ["registry", "repository", "tag", "digest", "pullPolicy", "pullSecrets"],
+          "properties": {
+            "registry": {"type": "string", "minLength": 1},
+            "repository": {"type": "string", "minLength": 1},
+            "tag": {"type": "string", "not": {"const": "latest"}},
+            "digest": {"type": "string", "pattern": "^$|^sha256:[a-f0-9]{64}$"},
+            "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]},
+            "pullSecrets": {"type": "array", "items": {"type": "object"}}
+          }
+        },
+        "instances": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["name", "kafkaPrincipal", "kafkaClientSecretName", "readOnly", "webLoginSecret", "service", "route", "resources"],
+            "properties": {
+              "name": {"$ref": "#/definitions/principalName"},
+              "kafkaPrincipal": {"$ref": "#/definitions/principalName"},
+              "kafkaClientSecretName": {"type": "string", "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"},
+              "readOnly": {"type": "boolean"},
+              "webLoginSecret": {
+                "type": "object", "additionalProperties": false,
+                "required": ["name", "usernameKey", "passwordKey"],
+                "properties": {
+                  "name": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"},
+                  "usernameKey": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$"},
+                  "passwordKey": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$"}
+                }
+              },
+              "service": {
+                "type": "object", "additionalProperties": false,
+                "required": ["annotations", "port"],
+                "properties": {"annotations": {"$ref": "#/definitions/stringMap"}, "port": {"$ref": "#/definitions/port"}}
+              },
+              "route": {
+                "type": "object", "additionalProperties": false,
+                "required": ["enabled", "host", "annotations", "tls"],
+                "properties": {
+                  "enabled": {"type": "boolean"},
+                  "host": {"type": "string", "maxLength": 253, "pattern": "^$|^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\\.)*[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"},
+                  "annotations": {"$ref": "#/definitions/stringMap"},
+                  "tls": {
+                    "type": "object", "additionalProperties": false,
+                    "required": ["termination", "insecureEdgeTerminationPolicy"],
+                    "properties": {
+                      "termination": {"const": "edge"},
+                      "insecureEdgeTerminationPolicy": {"const": "Redirect"}
+                    }
+                  }
+                }
+              },
+              "resources": {"type": "object"}
+            }
+          }
+        }
       }
     },
     "kafkaConfig": {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean"]}},
@@ -113,12 +247,13 @@
     "commonAnnotations": {"$ref": "#/definitions/stringMap"},
     "compatibility": {"type": "object", "additionalProperties": false, "required": ["openshift"], "properties": {"openshift": {"type": "object", "additionalProperties": false, "required": ["adaptSecurityContext"], "properties": {"adaptSecurityContext": {"enum": ["auto", "force", "disabled"]}}}}}
   },
-  "required": ["image", "kraft", "controller", "broker", "tls"],
+  "required": ["image", "kraft", "controller", "broker", "tls", "authorization", "managementUi"],
   "definitions": {
     "port": {"type": "integer", "minimum": 1024, "maximum": 65535},
     "stringMap": {"type": "object", "additionalProperties": {"type": "string"}},
     "listener": {"type": "object", "additionalProperties": false, "required": ["name", "port"], "properties": {"name": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"}, "port": {"$ref": "#/definitions/port"}}},
     "secretKeyRef": {"type": "object", "additionalProperties": false, "required": ["name", "key"], "properties": {"name": {"type": "string"}, "key": {"type": "string", "minLength": 1}}},
+    "principalName": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"},
     "probe": {"type": "object", "additionalProperties": false, "required": ["failureThreshold", "periodSeconds", "timeoutSeconds"], "properties": {"failureThreshold": {"type": "integer", "minimum": 1}, "periodSeconds": {"type": "integer", "minimum": 1}, "timeoutSeconds": {"type": "integer", "minimum": 1}}},
     "role": {
       "type": "object",

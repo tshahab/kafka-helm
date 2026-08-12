@@ -10,6 +10,7 @@ metadata:
     {{- include "kafka-kraft.labels" . | nindent 4 }}
 spec:
   secretName: {{ include "kafka-kraft.controllerTlsSecret" . }}
+  commonName: {{ include "kafka-kraft.internalControllerPrincipal" . | quote }}
   duration: {{ .Values.tls.certManager.duration }}
   renewBefore: {{ .Values.tls.certManager.renewBefore }}
   issuerRef:
@@ -38,6 +39,7 @@ metadata:
     {{- include "kafka-kraft.labels" . | nindent 4 }}
 spec:
   secretName: {{ include "kafka-kraft.brokerTlsSecret" . }}
+  commonName: {{ include "kafka-kraft.internalBrokerPrincipal" . | quote }}
   duration: {{ .Values.tls.certManager.duration }}
   renewBefore: {{ .Values.tls.certManager.renewBefore }}
   issuerRef:

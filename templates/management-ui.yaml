@@ -1,0 +1,179 @@
+{{- if .Values.managementUi.enabled }}
+{{- $root := . }}
+{{- range $instance := .Values.managementUi.instances }}
+{{- $name := include "kafka-kraft.managementUiName" (dict "root" $root "instance" $instance) }}
+{{- $kafkaSecret := include "kafka-kraft.managementUiKafkaSecret" (dict "root" $root "instance" $instance) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "kafka-kraft.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: management-ui
+    app.kubernetes.io/part-of: {{ include "kafka-kraft.fullname" $root }}
+    kafka-kraft.io/ui-instance: {{ $instance.name }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+      app.kubernetes.io/instance: {{ $root.Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+        app.kubernetes.io/instance: {{ $root.Release.Name }}
+        app.kubernetes.io/component: management-ui
+        app.kubernetes.io/part-of: {{ include "kafka-kraft.fullname" $root }}
+        kafka-kraft.io/ui-instance: {{ $instance.name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      {{- with $root.Values.managementUi.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: kafbat-ui
+          image: {{ include "kafka-kraft.managementUiImage" $root }}
+          imagePullPolicy: {{ $root.Values.managementUi.image.pullPolicy }}
+          ports:
+            - {name: http, containerPort: 8080}
+          env:
+            - {name: AUTH_TYPE, value: LOGIN_FORM}
+            - {name: DYNAMIC_CONFIG_ENABLED, value: "false"}
+            - {name: SWAGGER_UI_ENABLED, value: "false"}
+            - {name: MCP_ENABLED, value: "false"}
+            - name: SPRING_SECURITY_USER_NAME
+              valueFrom: {secretKeyRef: {name: {{ $instance.webLoginSecret.name }}, key: {{ $instance.webLoginSecret.usernameKey }}}}
+            - name: SPRING_SECURITY_USER_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ $instance.webLoginSecret.name }}, key: {{ $instance.webLoginSecret.passwordKey }}}}
+            - {name: KAFKA_CLUSTERS_0_NAME, value: {{ printf "%s-%s" $root.Release.Name $instance.name | quote }}}
+            - {name: KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS, value: {{ printf "%s.%s.svc.%s:%v" (include "kafka-kraft.bootstrapService" $root) $root.Release.Namespace $root.Values.clusterDomain $root.Values.service.clientPort | quote }}}
+            - {name: KAFKA_CLUSTERS_0_READONLY, value: {{ $instance.readOnly | quote }}}
+            - {name: KAFKA_CLUSTERS_0_PROPERTIES_SECURITY_PROTOCOL, value: SSL}
+            - {name: KAFKA_CLUSTERS_0_PROPERTIES_SSL_TRUSTSTORE_TYPE, value: PKCS12}
+            - {name: KAFKA_CLUSTERS_0_PROPERTIES_SSL_TRUSTSTORE_LOCATION, value: /etc/kafbat/kafka/truststore.p12}
+            - {name: KAFKA_CLUSTERS_0_PROPERTIES_SSL_KEYSTORE_TYPE, value: PKCS12}
+            - {name: KAFKA_CLUSTERS_0_PROPERTIES_SSL_KEYSTORE_LOCATION, value: /etc/kafbat/kafka/keystore.p12}
+            - {name: KAFKA_CLUSTERS_0_PROPERTIES_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM, value: https}
+            - name: KAFKA_CLUSTERS_0_PROPERTIES_SSL_TRUSTSTORE_PASSWORD
+              valueFrom: &kafkaPassword {secretKeyRef: {name: {{ $kafkaSecret }}, key: {{ $root.Values.tls.passwordSecret.key }}}}
+            - name: KAFKA_CLUSTERS_0_PROPERTIES_SSL_KEYSTORE_PASSWORD
+              valueFrom: *kafkaPassword
+            - name: KAFKA_CLUSTERS_0_PROPERTIES_SSL_KEY_PASSWORD
+              valueFrom: *kafkaPassword
+          resources:
+            {{- toYaml $instance.resources | nindent 12 }}
+          startupProbe:
+            httpGet: {path: /actuator/health, port: http}
+            failureThreshold: 30
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet: {path: /actuator/health, port: http}
+            failureThreshold: 6
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: {path: /actuator/health, port: http}
+            failureThreshold: 6
+            periodSeconds: 20
+            timeoutSeconds: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: kafka-client-tls, mountPath: /etc/kafbat/kafka, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: kafka-client-tls
+          secret:
+            secretName: {{ $kafkaSecret }}
+            items:
+              - {key: keystore.p12, path: keystore.p12}
+              - {key: truststore.p12, path: truststore.p12}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "kafka-kraft.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: management-ui
+  {{- with $instance.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+    app.kubernetes.io/instance: {{ $root.Release.Name }}
+  ports:
+    - {name: http, port: {{ $instance.service.port }}, targetPort: http}
+{{- if $instance.route.enabled }}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "kafka-kraft.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: management-ui
+  {{- with $instance.route.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if $instance.route.host }}
+  host: {{ $instance.route.host }}
+  {{- end }}
+  to: {kind: Service, name: {{ $name }}}
+  port: {targetPort: http}
+  tls:
+    termination: {{ $instance.route.tls.termination }}
+    insecureEdgeTerminationPolicy: {{ $instance.route.tls.insecureEdgeTerminationPolicy }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "kafka-kraft.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: management-ui
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+      app.kubernetes.io/instance: {{ $root.Release.Name }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              network.openshift.io/policy-group: ingress
+      ports:
+        - {protocol: TCP, port: 8080}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "kafka-kraft.selectorLabels" $root | nindent 14 }}
+              app.kubernetes.io/component: broker
+      ports:
+        - {protocol: TCP, port: {{ $root.Values.listeners.client.port }}}
+    - ports:
+        {{- range $root.Values.networkPolicy.dnsPorts }}
+        - {protocol: UDP, port: {{ . }}}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+{{- end }}
+{{- end }}

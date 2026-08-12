@@ -1,0 +1,41 @@
+# Example mTLS identities and deny-by-default Kafka ACLs.
+# Merge with durable storage, resources, and topology values for production.
+tls:
+  enabled: true
+  provider: helmSelfSigned
+  clientAuth: required
+  helmSelfSigned:
+    clientCertificates:
+      - {name: kafka-admin, secretName: ""}
+      - {name: orders-app, secretName: ""}
+      - {name: orders-readonly, secretName: ""}
+
+authorization:
+  enabled: true
+  allowEveryoneIfNoAclFound: false
+  superUsers: [kafka-admin]
+  aclBootstrap:
+    enabled: true
+    adminPrincipal: kafka-admin
+  rules:
+    - name: orders-app-write
+      principal: orders-app
+      resourceType: topic
+      resourceName: orders
+      patternType: literal
+      operations: [Write, Describe, Create]
+      host: "*"
+    - name: orders-readonly-topic
+      principal: orders-readonly
+      resourceType: topic
+      resourceName: orders
+      patternType: literal
+      operations: [Read, Describe]
+      host: "*"
+    - name: orders-readonly-group
+      principal: orders-readonly
+      resourceType: group
+      resourceName: orders-readonly-
+      patternType: prefixed
+      operations: [Read, Describe]
+      host: "*"

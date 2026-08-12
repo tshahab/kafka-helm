@@ -3,7 +3,13 @@ Kafka bootstrap address:
 
 WARNING: persistence is {{ ternary "enabled" "DISABLED" (or .Values.controller.persistence.enabled .Values.broker.persistence.enabled) }}.
 WARNING: TLS is {{ ternary "enabled" "DISABLED" .Values.tls.enabled }}.
+WARNING: Kafka ACL authorization is {{ ternary "enabled (deny by default)" "DISABLED" .Values.authorization.enabled }}.
 
-This chart requires the KRaft identity Secret {{ include "kafka-kraft.identitySecret" . }}.
+{{- if .Values.authorization.enabled }}
+Client identities authenticate with mTLS. Superusers bypass ACLs; all other
+principals require matching authorization.rules or separately managed ACLs.
+{{- end }}
+
+KRaft cluster and initial controller directory IDs are read from kraft values.
+Treat those values as immutable while any Kafka PVC or metadata is retained.
 See README.md for identity generation, production hardening, scaling, and upgrade procedures.
-

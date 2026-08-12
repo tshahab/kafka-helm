@@ -1,4 +1,10 @@
-# Ephemeral UAT example. Supply the identity Secret before installation.
+# Ephemeral UAT example. Generate fresh IDs; never reuse these placeholders.
+kraft:
+  clusterId: "<generate-with-kafka-storage-random-uuid>"
+  controllerDirectoryIds:
+    - "<controller-0-directory-id>"
+    - "<controller-1-directory-id>"
+    - "<controller-2-directory-id>"
 controller:
   resources:
     requests: {cpu: "1", memory: 4Gi}
@@ -9,4 +15,3 @@ broker:
     limits: {memory: 8Gi}
 tls:
   enabled: false
-

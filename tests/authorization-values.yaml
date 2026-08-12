@@ -1,0 +1,25 @@
+tls:
+  enabled: true
+  provider: helmSelfSigned
+  clientAuth: required
+  helmSelfSigned:
+    clientCertificates:
+      - name: kafka-admin
+        secretName: ""
+      - name: orders-writer
+        secretName: ""
+authorization:
+  enabled: true
+  allowEveryoneIfNoAclFound: false
+  superUsers: [kafka-admin]
+  aclBootstrap:
+    enabled: true
+    adminPrincipal: kafka-admin
+  rules:
+    - name: orders-write
+      principal: orders-writer
+      resourceType: topic
+      resourceName: orders
+      patternType: literal
+      operations: [Write, Describe]
+      host: "*"

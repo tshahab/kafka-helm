@@ -1,0 +1,5 @@
+# Environment-specific values can contain immutable cluster identity and topology.
+values-*-uat.yaml
+values-*-prod.yaml
+values-*-production.yaml
+
