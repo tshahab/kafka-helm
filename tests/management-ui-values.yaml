@@ -43,6 +43,9 @@ managementUi:
       kafkaClientSecretName: ""
       webLoginSecret:
         name: kafka-ui-readonly-web-login
+        create: true
+        username: kafka-readonly
+        passwordLength: 32
         usernameKey: username
         passwordKey: password
       service:

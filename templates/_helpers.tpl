@@ -60,6 +60,14 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- end -}}
 
+{{- define "kafka-kraft.managementUiWebLoginSecret" -}}
+{{- if .instance.webLoginSecret.name -}}
+{{- .instance.webLoginSecret.name -}}
+{{- else -}}
+{{- include "kafka-kraft.boundedName" (printf "%s-ui-%s-web-login" (include "kafka-kraft.fullname" .root) .instance.name) -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "kafka-kraft.serviceAccountName" -}}
 {{- if .Values.serviceAccount.create -}}
 {{- default (include "kafka-kraft.fullname" .) .Values.serviceAccount.name -}}

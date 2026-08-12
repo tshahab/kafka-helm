@@ -9,6 +9,12 @@ WARNING: Kafka ACL authorization is {{ ternary "enabled (deny by default)" "DISA
 Client identities authenticate with mTLS. Superusers bypass ACLs; all other
 principals require matching authorization.rules or separately managed ACLs.
 {{- end }}
+{{- if .Values.managementUi.enabled }}
+Kafbat UI is enabled. Helm creates each web-login Secret whose `create` flag is
+true and preserves it across upgrades. An empty name is derived; first instance:
+  {{ include "kafka-kraft.managementUiWebLoginSecret" (dict "root" . "instance" (index .Values.managementUi.instances 0)) }}
+The default UI ACL can read all topic data but cannot mutate Kafka resources.
+{{- end }}
 
 KRaft cluster and initial controller directory IDs are read from kraft values.
 Treat those values as immutable while any Kafka PVC or metadata is retained.

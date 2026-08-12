@@ -1,0 +1,26 @@
+managementUi:
+  instances:
+    - name: readonly
+      kafkaPrincipal: kafka-ui-readonly
+      kafkaClientSecretName: ""
+      readOnly: true
+      webLoginSecret:
+        name: externally-managed-ui-login
+        create: false
+        username: kafka-readonly
+        passwordLength: 32
+        usernameKey: username
+        passwordKey: password
+      service:
+        annotations: {}
+        port: 8080
+      route:
+        enabled: false
+        host: ""
+        annotations: {}
+        tls:
+          termination: edge
+          insecureEdgeTerminationPolicy: Redirect
+      resources:
+        requests: {cpu: 100m, memory: 256Mi}
+        limits: {cpu: 500m, memory: 768Mi}

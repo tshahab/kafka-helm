@@ -8,14 +8,18 @@
   remove the duplicate `kraft.initialControllerReplicas` setting.
 - Add Kafka UUID, uniqueness, list-size, render, and no-identity-Secret tests.
 - Update UAT, production examples, recovery guidance, and security classification.
-- Add opt-in separate Kafbat UI instances with local LOGIN_FORM authentication,
+- Add separate Kafbat UI instances with local LOGIN_FORM authentication,
   dedicated mTLS principals, read-only profiles, HTTPS Routes, and NetworkPolicies.
+- Enable one internal Kafbat UI by default with read/describe access to all topics
+  and groups, cluster describe access, and no mutation permissions.
+- Generate each enabled Kafbat instance's retained local-login Secret through a
+  create-once hook with transient RBAC and no credentials in Helm release state.
 - Reject overrides of chart-owned Kafka security properties and mutating ACLs for
   read-only UI identities; validate UI client identities and Route API support.
 - Give cert-manager role certificates deterministic subjects matching Kafka's
   internal principals, support Route FQDNs, and use the configured TLS password key.
-- Remove environment-specific UAT values from the repository and history; use
-  sanitized test fixtures and ignore environment values files by default.
+- Remove environment-specific UAT values from the repository and history and use
+  sanitized fixtures while keeping future environment values trackable.
 
 ## 0.4.0 - 2026-08-10
 

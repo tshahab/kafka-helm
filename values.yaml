@@ -93,11 +93,11 @@ broker:
   extraConfig: {}
 
 tls:
-  enabled: false
+  enabled: true
   # none or required. Applies only to the client listener; internal TLS is always mutual.
-  clientAuth: none
+  clientAuth: required
   # certManager, existingSecret, or helmSelfSigned
-  provider: certManager
+  provider: helmSelfSigned
   passwordSecret:
     name: ""
     key: password
@@ -134,26 +134,28 @@ tls:
     # Optional mTLS client identities. Each identity receives a separate retained
     # Secret containing ca.crt, keystore.p12, truststore.p12, and password.
     # Names become Kafka principals through authorization.principalMappingRules.
-    clientCertificates: []
-    # - name: kafka-admin
-    #   secretName: ""
+    clientCertificates:
+      - name: kafka-admin
+        secretName: ""
+      - name: kafka-ui-readonly
+        secretName: ""
     resources:
       requests: {cpu: 50m, memory: 64Mi}
       limits: {cpu: 500m, memory: 256Mi}
 
-# Native Kafka KRaft authorization. Disabled by default. When enabled, TLS
+# Native Kafka KRaft authorization. Enabled by default for the management UI. TLS
 # client authentication is required and unmatched resources are denied.
 authorization:
-  enabled: false
+  enabled: true
   allowEveryoneIfNoAclFound: false
   principalMappingRules: "RULE:^CN=([^,]+).*$/$1/,DEFAULT"
   # Additional client principals with unrestricted access. Internal broker and
   # controller principals are derived automatically and always included.
-  superUsers: []
+  superUsers: [kafka-admin]
   aclBootstrap:
-    enabled: false
+    enabled: true
     runOnUpgrade: true
-    adminPrincipal: ""
+    adminPrincipal: kafka-admin
     # Required for certManager/existingSecret. For helmSelfSigned, leave empty
     # to derive the Secret from the matching clientCertificates entry.
     adminSecretName: ""
@@ -165,7 +167,28 @@ authorization:
       limits: {cpu: 500m, memory: 256Mi}
   # Add-only desired ACL bindings. Removing a rule from values does not delete
   # the stored ACL; use kafka-acls.sh --remove during a controlled change.
-  rules: []
+  rules:
+    - name: kafka-ui-read-all-topics
+      principal: kafka-ui-readonly
+      resourceType: topic
+      resourceName: "*"
+      patternType: literal
+      operations: [Read, Describe, DescribeConfigs]
+      host: "*"
+    - name: kafka-ui-read-all-groups
+      principal: kafka-ui-readonly
+      resourceType: group
+      resourceName: "*"
+      patternType: literal
+      operations: [Read, Describe]
+      host: "*"
+    - name: kafka-ui-describe-cluster
+      principal: kafka-ui-readonly
+      resourceType: cluster
+      resourceName: ""
+      patternType: literal
+      operations: [Describe, DescribeConfigs]
+      host: "*"
   # - name: orders-producer
   #   principal: orders-app
   #   resourceType: topic
@@ -178,7 +201,7 @@ authorization:
 # per instance and cannot combine that login with Kafbat RBAC. Use separate
 # instances and dedicated Kafka mTLS principals for different access profiles.
 managementUi:
-  enabled: false
+  enabled: true
   image:
     registry: ghcr.io
     repository: kafbat/kafka-ui
@@ -186,28 +209,32 @@ managementUi:
     digest: ""
     pullPolicy: IfNotPresent
     pullSecrets: []
-  instances: []
-  # - name: readonly
-  #   kafkaPrincipal: kafka-ui-readonly
-  #   kafkaClientSecretName: ""
-  #   readOnly: true
-  #   webLoginSecret:
-  #     name: kafka-ui-readonly-web-login
-  #     usernameKey: username
-  #     passwordKey: password
-  #   service:
-  #     annotations: {}
-  #     port: 8080
-  #   route:
-  #     enabled: false
-  #     host: ""
-  #     annotations: {}
-  #     tls:
-  #       termination: edge
-  #       insecureEdgeTerminationPolicy: Redirect
-  #   resources:
-  #     requests: {cpu: 100m, memory: 256Mi}
-  #     limits: {cpu: 500m, memory: 768Mi}
+  instances:
+    - name: readonly
+      kafkaPrincipal: kafka-ui-readonly
+      kafkaClientSecretName: ""
+      readOnly: true
+      webLoginSecret:
+        # Leave empty to derive <release-fullname>-ui-<instance>-web-login.
+        name: ""
+        create: true
+        username: kafka-readonly
+        passwordLength: 32
+        usernameKey: username
+        passwordKey: password
+      service:
+        annotations: {}
+        port: 8080
+      route:
+        enabled: false
+        host: ""
+        annotations: {}
+        tls:
+          termination: edge
+          insecureEdgeTerminationPolicy: Redirect
+      resources:
+        requests: {cpu: 100m, memory: 256Mi}
+        limits: {cpu: 500m, memory: 768Mi}
 
 kafkaConfig:
   num.partitions: "3"

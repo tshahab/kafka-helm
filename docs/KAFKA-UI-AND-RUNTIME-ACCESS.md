@@ -123,14 +123,10 @@ The UI needs two separate credential sets:
 1. a local web username/password for browser login; and
 2. the Kafka client Secret mounted as files for UI-to-Kafka mTLS.
 
-Create the web-login Secret without putting its password in Helm values or shell
-history:
-
-```bash
-oc -n kafka create secret generic kafka-ui-readonly-web-login \
-  --from-literal=username=kafka-ui-readonly \
-  --from-file=password=/secure/path/kafka-ui-readonly-password
-```
+By default Helm creates the web-login Secret through a create-once hook. The
+random password never appears in Helm values or rendered manifests, and a valid
+existing Secret is preserved across upgrades. Use `create: false` only when an
+operator or external secret workflow supplies it beforehand.
 
 Declare the matching self-signed client identity and UI instance in the Kafka
 values file:
@@ -162,7 +158,10 @@ managementUi:
       kafkaClientSecretName: "" # derived for helmSelfSigned
       readOnly: true
       webLoginSecret:
-        name: kafka-ui-readonly-web-login
+        name: "" # derive from release and instance
+        create: true
+        username: kafka-ui-readonly
+        passwordLength: 32
         usernameKey: username
         passwordKey: password
       service:

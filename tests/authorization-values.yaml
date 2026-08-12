@@ -23,3 +23,6 @@ authorization:
       patternType: literal
       operations: [Write, Describe]
       host: "*"
+managementUi:
+  enabled: false
+  instances: []

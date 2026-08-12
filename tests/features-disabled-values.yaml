@@ -1,0 +1,18 @@
+tls:
+  enabled: false
+  clientAuth: none
+  provider: certManager
+  helmSelfSigned:
+    clientCertificates: []
+
+authorization:
+  enabled: false
+  superUsers: []
+  aclBootstrap:
+    enabled: false
+    adminPrincipal: ""
+  rules: []
+
+managementUi:
+  enabled: false
+  instances: []

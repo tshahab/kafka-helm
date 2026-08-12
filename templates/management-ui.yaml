@@ -3,6 +3,7 @@
 {{- range $instance := .Values.managementUi.instances }}
 {{- $name := include "kafka-kraft.managementUiName" (dict "root" $root "instance" $instance) }}
 {{- $kafkaSecret := include "kafka-kraft.managementUiKafkaSecret" (dict "root" $root "instance" $instance) }}
+{{- $webLoginSecret := include "kafka-kraft.managementUiWebLoginSecret" (dict "root" $root "instance" $instance) }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -49,9 +50,9 @@ spec:
             - {name: SWAGGER_UI_ENABLED, value: "false"}
             - {name: MCP_ENABLED, value: "false"}
             - name: SPRING_SECURITY_USER_NAME
-              valueFrom: {secretKeyRef: {name: {{ $instance.webLoginSecret.name }}, key: {{ $instance.webLoginSecret.usernameKey }}}}
+              valueFrom: {secretKeyRef: {name: {{ $webLoginSecret }}, key: {{ $instance.webLoginSecret.usernameKey }}}}
             - name: SPRING_SECURITY_USER_PASSWORD
-              valueFrom: {secretKeyRef: {name: {{ $instance.webLoginSecret.name }}, key: {{ $instance.webLoginSecret.passwordKey }}}}
+              valueFrom: {secretKeyRef: {name: {{ $webLoginSecret }}, key: {{ $instance.webLoginSecret.passwordKey }}}}
             - {name: KAFKA_CLUSTERS_0_NAME, value: {{ printf "%s-%s" $root.Release.Name $instance.name | quote }}}
             - {name: KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS, value: {{ printf "%s.%s.svc.%s:%v" (include "kafka-kraft.bootstrapService" $root) $root.Release.Namespace $root.Values.clusterDomain $root.Values.service.clientPort | quote }}}
             - {name: KAFKA_CLUSTERS_0_READONLY, value: {{ $instance.readOnly | quote }}}

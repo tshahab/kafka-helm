@@ -33,9 +33,10 @@
     {{- if eq .kafkaPrincipal "kafka-admin" }}{{ fail "managementUi must not use kafka-admin" }}{{ end -}}
     {{- if and (empty .kafkaClientSecretName) (ne $root.Values.tls.provider "helmSelfSigned") }}{{ fail (printf "managementUi instance %s requires kafkaClientSecretName for non-helmSelfSigned TLS" .name) }}{{ end -}}
     {{- if and (eq $root.Values.tls.provider "helmSelfSigned") (not (hasKey $selfSignedClients .kafkaPrincipal)) }}{{ fail (printf "managementUi principal %s must match a tls.helmSelfSigned.clientCertificates entry" .kafkaPrincipal) }}{{ end -}}
-    {{- if empty .webLoginSecret.name }}{{ fail (printf "managementUi instance %s requires webLoginSecret.name" .name) }}{{ end -}}
-    {{- if hasKey $uiWebSecrets .webLoginSecret.name }}{{ fail (printf "duplicate managementUi web login Secret %s" .webLoginSecret.name) }}{{ end -}}
-    {{- $_ := set $uiWebSecrets .webLoginSecret.name true -}}
+    {{- $webLoginSecret := include "kafka-kraft.managementUiWebLoginSecret" (dict "root" $root "instance" .) -}}
+    {{- if eq .webLoginSecret.usernameKey .webLoginSecret.passwordKey }}{{ fail (printf "managementUi instance %s usernameKey and passwordKey must differ" .name) }}{{ end -}}
+    {{- if hasKey $uiWebSecrets $webLoginSecret }}{{ fail (printf "duplicate managementUi web login Secret %s" $webLoginSecret) }}{{ end -}}
+    {{- $_ := set $uiWebSecrets $webLoginSecret true -}}
     {{- if and .route.enabled (not ($root.Capabilities.APIVersions.Has "route.openshift.io/v1")) }}{{ fail (printf "managementUi instance %s enables an OpenShift Route but route.openshift.io/v1 is unavailable" .name) }}{{ end -}}
   {{- end -}}
 {{- end -}}

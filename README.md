@@ -2,7 +2,7 @@
 
 A self-contained Helm chart for Apache Kafka in KRaft mode. Kafka nodes and Kafka lifecycle jobs use only the official JVM-based `apache/kafka` image; the optional management UI uses the separately governed Kafbat image. It does not deploy ZooKeeper, Strimzi, or another Kafka operator.
 
-> **Default safety notice:** TLS and persistence are disabled by default. The default installation is suitable only for disposable development or UAT. Production values must enable durable storage, resource guarantees, topology placement, and transport security.
+> **Default safety notice:** TLS, mTLS authorization, and a read-only Kafbat UI are enabled by default; persistence remains disabled. A Helm hook creates the retained UI web-login Secret without placing its password in Helm values or release manifests. Production values must enable durable storage, resource guarantees, topology placement, and reviewed network exposure.
 
 ## Compatibility
 
@@ -212,14 +212,16 @@ Use expandable, low-latency SSD block storage. Keep normal disk utilization belo
 
 ## TLS
 
-TLS is disabled by default:
+TLS uses the Helm-managed self-signed provider by default:
 
 ```yaml
 tls:
-  enabled: false
+  enabled: true
+  provider: helmSelfSigned
+  clientAuth: required
 ```
 
-When enabled, controller and inter-broker listeners use mutual TLS. The client listener uses server-side TLS by default and can require application client certificates with `tls.clientAuth: required`.
+Controller, inter-broker, and client listeners use mutual TLS by default. Set a different provider only after satisfying that provider's Secret/issuer contract.
 
 > **TLS is not Kafka authorization by itself.** With `clientAuth: none`, traffic is encrypted but every network-reachable client is anonymous. With `clientAuth: required`, a CA-trusted certificate authenticates the connection. Topic/operation restrictions apply only when `authorization.enabled: true` and matching ACLs exist. NetworkPolicy reduces reachability but does not replace Kafka authorization.
 
@@ -368,7 +370,7 @@ For Kafbat UI deployment without LDAP/OAuth, the limitation of local Basic
 authentication, and exact runtime mTLS identity/ACL administration commands, see
 [Kafka UI and runtime access administration](docs/KAFKA-UI-AND-RUNTIME-ACCESS.md).
 
-Authorization is disabled by default. Enabling it configures Kafka 4.2 `StandardAuthorizer` on every controller and broker, following the [Apache Kafka 4.2 authorization model](https://kafka.apache.org/42/security/authorization-and-acls/). ACLs are stored in the KRaft metadata log; ZooKeeper and an external ACL database are not used.
+Authorization is enabled by default and configures Kafka 4.2 `StandardAuthorizer` on every controller and broker, following the [Apache Kafka 4.2 authorization model](https://kafka.apache.org/42/security/authorization-and-acls/). ACLs are stored in the KRaft metadata log; ZooKeeper and an external ACL database are not used. The default Kafbat identity can read, describe, and inspect configuration for every topic, read/describe every consumer group, and describe the cluster. It cannot produce, create, alter, or delete resources.
 
 The chart intentionally requires mTLS client authentication before authorization can be enabled:
 
@@ -562,15 +564,32 @@ Listener names/ports, release identity, node-ID bases, and storage paths are cha
 
 The official Kafka image does not bundle a Prometheus JMX exporter, and this chart does not introduce third-party sidecar images. Monitor Kafka using an independently governed JMX/OpenTelemetry integration. Alert on offline/under-replicated partitions, active controller count, quorum lag, request latency/errors, consumer lag, disk capacity, JVM memory/GC, and broker availability.
 
-The chart can optionally deploy Kafbat UI as separate Deployments controlled by
-`managementUi`. It is disabled by default. Kafbat `LOGIN_FORM` supports one local
+The chart deploys one read-only Kafbat UI Deployment by default, controlled by
+`managementUi`. Kafbat `LOGIN_FORM` supports one local
 user per instance and is incompatible with Kafbat RBAC, so different access
 profiles require separate instances. Each instance uses a dedicated Kafka mTLS
 principal whose ACLs define the maximum access available through that UI.
 
-The referenced web-login Secret must exist before installation. Kafbat requires a
-retrievable password and does not provide a hashed local-user database, so never
-put this password in values or Git. With `helmSelfSigned`, declare the UI principal
+With `webLoginSecret.create: true`, a pre-install/pre-upgrade hook creates the
+login Secret once and preserves it across upgrades. When its name is empty, the
+chart derives `<release-fullname>-ui-<instance>-web-login`; for release `kafka`
+and instance `readonly`, it is `kafka-kafka-kraft-ui-readonly-web-login`.
+Retrieve the generated username and password when needed:
+
+```bash
+kubectl -n kafka get secret kafka-kafka-kraft-ui-readonly-web-login \
+  -o jsonpath='{.data.username}' | base64 -d; echo
+kubectl -n kafka get secret kafka-kafka-kraft-ui-readonly-web-login \
+  -o jsonpath='{.data.password}' | base64 -d; echo
+```
+
+The hook uses transient RBAC: `get` is limited to declared login Secret names;
+Kubernetes cannot scope `create` by resource name, so namespace-wide Secret create
+exists only while the hook runs and its ServiceAccount/Role/Binding are deleted on
+success. Set `webLoginSecret.create: false` to supply a pre-created Secret instead.
+
+Kafbat requires a retrievable password and does not provide a hashed local-user
+database, so never put this password in values or Git. With `helmSelfSigned`, declare the UI principal
 under `tls.helmSelfSigned.clientCertificates`; otherwise provide an explicit client
 Secret containing `keystore.p12`, `truststore.p12`, and `password`.
 
@@ -627,7 +646,7 @@ Do not delete retained identity, TLS, or PVC data merely to make a reinstall cle
 - Helm templates never embed credential values. With `helmSelfSigned`, a Helm hook generates a CA, private keys, and a random PKCS12 password at install time and stores them in a retained Secret. KRaft IDs are externally generated non-secret identifiers stored in Helm values and release history.
 - External access is intentionally out of scope in 0.5.x; it requires per-broker advertised addresses.
 - The chart can add declared native Kafka ACLs, but destructive ACL removal, credential rotation, emergency access, connectors, schemas, replication across clusters, and automatic partition balancing remain operator responsibilities.
-- SASL/SCRAM is not included in 0.5.x. Client identity uses mTLS certificate principals; `StandardAuthorizer` and add-only ACL bootstrap are optional and disabled by default.
+- SASL/SCRAM is not included in 0.5.x. Client identity uses mTLS certificate principals; `StandardAuthorizer` and add-only ACL bootstrap are enabled by default for the read-only Kafbat profile and remain configurable through values.
 - NetworkPolicy is opt-in and its exact reachability boundaries are described above. DNS egress includes ports 53 and 5353 because OpenShift commonly translates DNS Service port 53 to endpoint port 5353. Validate `dnsPorts` against the target CNI before production use.
 - PVC snapshots alone are not a complete Kafka disaster-recovery design. Test application-level replay, replication, and cluster recovery procedures.
 
@@ -692,15 +711,16 @@ Recommended release gates also include kubeconform against the supported Kuberne
 | `broker.persistence.enabled` | `false` | Broker log durability |
 | `*.persistence.storageClass` | `""` | Omit storageClassName/use cluster default |
 | `volumePermissions.enabled` | `false` | Run privileged preflight Jobs for CSI permission repair |
-| `tls.enabled` | `false` | Enable encrypted listeners |
-| `tls.provider` | `certManager` | `certManager`, `existingSecret`, or `helmSelfSigned` |
+| `tls.enabled` | `true` | Enable encrypted listeners |
+| `tls.provider` | `helmSelfSigned` | `certManager`, `existingSecret`, or `helmSelfSigned` |
 | `tls.helmSelfSigned.secretName` | derived | Retained CA/server PKCS12 Secret |
-| `tls.helmSelfSigned.clientCertificates` | `[]` | Retained per-client mTLS Secrets generated by the Helm hook |
-| `tls.clientAuth` | `none` | Set `required` to require CA-signed client certificates |
-| `authorization.enabled` | `false` | Enable KRaft `StandardAuthorizer`; requires mTLS client authentication |
-| `authorization.superUsers` | `[]` | Additional unrestricted client principals; internal role principals are derived |
-| `authorization.aclBootstrap.enabled` | `false` | Run the add-only ACL post-install/post-upgrade Job |
-| `authorization.rules` | `[]` | Declarative ACL bindings to ensure; omission never deletes stored ACLs |
+| `tls.helmSelfSigned.clientCertificates` | `kafka-admin`, `kafka-ui-readonly` | Retained per-client mTLS Secrets generated by the Helm hook |
+| `tls.clientAuth` | `required` | Require CA-signed client certificates |
+| `authorization.enabled` | `true` | Enable KRaft `StandardAuthorizer`; requires mTLS client authentication |
+| `authorization.superUsers` | `[kafka-admin]` | Additional unrestricted client principals; internal role principals are derived |
+| `authorization.aclBootstrap.enabled` | `true` | Run the add-only ACL post-install/post-upgrade Job |
+| `authorization.rules` | read-only Kafbat wildcard ACLs | Declarative ACL bindings to ensure; omission never deletes stored ACLs |
+| `managementUi.enabled` | `true` | Deploy one internal read-only Kafbat UI instance |
 | `networkPolicy.enabled` | `false` | Opt in to chart-managed Kafka network flows after platform validation |
 | `networkPolicy.dnsPorts` | `[53, 5353]` | DNS service/endpoint ports permitted for egress |
 | `compatibility.openshift.adaptSecurityContext` | `auto` | `auto`, `force`, or `disabled` OpenShift fsGroup adaptation |
